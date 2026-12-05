@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="ru" data-boot="loading">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#6cb5ae">
+  <title>FOOD EMPIRE v0.3.1 — Loading Fix</title>
+  <link rel="icon" href="/donut.svg">
+  <style>
+    body { margin: 0 }
+    #game[hidden] { display: none !important }
+    html:not([data-boot="ready"]) #game { visibility: hidden }
+    html[data-boot="ready"] #startup { display: none }
+    img[src$="/donut.svg"] { max-width: 96px; max-height: 96px }
+    #startup {
+      position: fixed; inset: 0; z-index: 100; display: grid; place-items: center;
+      padding: 20px; box-sizing: border-box;
+      background: radial-gradient(ellipse at 50% 30%, #e8f4dc, #b6dcd1);
+      color: #402b38; font: 15px/1.45 system-ui, -apple-system, sans-serif;
+    }
+    #startup .startup-card {
+      box-sizing: border-box; width: min(100%, 340px); padding: 23px 20px;
+      text-align: center; background: #fff6e6; border: 1px solid #fffaf0;
+      border-radius: 21px; box-shadow: 0 5px 0 #46574f24, 0 14px 40px #395e4e25;
+    }
+    #startup img { display: block; width: 72px; height: 72px; margin: 0 auto 10px }
+    #startup h1 { margin: 0; font-size: 21px; line-height: 1.15; font-weight: 900 }
+    #startup p { margin: 8px 0 0; color: #725666 }
+    #startup progress {
+      appearance: none; display: block; width: min(190px, 100%); height: 7px;
+      margin: 16px auto 0; border: 0; border-radius: 99px; overflow: hidden;
+      background: #efdbd0; accent-color: #9c4a69;
+    }
+    #startup progress::-webkit-progress-bar { background: #efdbd0 }
+    #startup progress::-webkit-progress-value { background: #9c4a69 }
+    #startup progress::-moz-progress-bar { background: #9c4a69 }
+    #startup [hidden] { display: none }
+    #startup button {
+      margin-top: 15px; min-height: 44px; padding: 9px 15px; cursor: pointer;
+      border: 0; border-radius: 10px; background: #91435f; color: #fff;
+      font: 750 14px system-ui, -apple-system, sans-serif;
+    }
+    #startup button:focus-visible { outline: 3px solid #91435f; outline-offset: 3px }
+  </style>
+</head>
+<body>
+  <section id="startup" aria-labelledby="startup-heading">
+    <div class="startup-card">
+      <img src="/donut.svg" alt="" width="72" height="72">
+      <h1 id="startup-heading">FOOD EMPIRE</h1>
+      <p id="startup-message" role="status">Загружаем файлы игры…</p>
+      <progress id="startup-progress" aria-label="Загрузка игры"></progress>
+      <button id="startup-retry" type="button" hidden>Запустить снова</button>
+      <noscript>
+        <style>#startup-message, #startup-progress { display: none !important }</style>
+        <p>Включите JavaScript в браузере и обновите страницу.</p>
+      </noscript>
+    </div>
+  </section>
+  <main id="game" hidden inert>
+    <div id="world" aria-label="Трёхмерная пончиковая на берегу"></div>
+    <div id="markers"></div>
+    <div id="effects" aria-hidden="true"></div>
+    <header class="hud">
+      <div class="brand">
+        <img src="/donut.svg" alt="" width="41" height="41">
+        <div><h1>Сладкий причал</h1><p>FOOD EMPIRE <span>v0.3.1</span></p></div>
+      </div>
+      <div class="hud-actions">
+        <div class="balance" aria-label="Баланс в монетах"><i class="coin"></i><strong id="coins">0</strong></div>
+        <button id="settings" class="icon-button" aria-label="Настройки" title="Настройки"></button>
+      </div>
+    </header>
+    <div class="service-state">
+      <span class="live" id="status">Открыто</span>
+      <span id="sales">0 заказов</span>
+      <span class="rate" id="income-rate" title="Оплата заказов за последние 60 секунд активной игры">0 / мин</span>
+    </div>
+    <button id="progress-hud" class="progress-hud" aria-haspopup="dialog"><span class="progress-top"><strong>Пончиковая</strong><b id="progress-value">0%</b></span><progress id="progress-meter" max="100" value="0" aria-label="Развитие пончиковой"></progress><span id="next-goal">Обслужите первого гостя</span></button>
+    <footer class="dock" aria-label="Управление пончиковой">
+      <button id="stations-tab" class="dock-button" aria-haspopup="dialog"><span class="tab-icon pink"></span><span>Станции</span></button>
+      <button id="team-tab" class="dock-button" aria-haspopup="dialog"><span class="tab-icon green"></span><span>Команда</span></button>
+      <button id="progress-tab" class="dock-button" aria-haspopup="dialog"><span class="tab-icon gold"></span><span>Развитие</span></button>
+      <button id="zoom" class="icon-button zoom" aria-label="Приблизить камеру" aria-pressed="false"></button>
+    </footer>
+    <dialog id="panel" aria-labelledby="panel-title">
+      <div class="panel-top">
+        <div><h2 id="panel-title" tabindex="-1"></h2><p id="panel-description"></p></div>
+        <button id="close" class="icon-button" aria-label="Закрыть панель"></button>
+      </div>
+      <div id="panel-body"></div>
+    </dialog>
+    <p id="message" role="status"></p>
+  </main>
+  <script>
+    (() => {
+      const root = document.documentElement
+      const game = document.getElementById('game')
+      const message = document.getElementById('startup-message')
+      const bar = document.getElementById('startup-progress')
+      const retry = document.getElementById('startup-retry')
+      const errors = {
+        files: 'Не удалось загрузить файлы игры. Повторите запуск.',
+        styles: 'Не удалось загрузить оформление игры. Повторите запуск.',
+        webgl: 'Не удалось запустить 3D-графику. Проверьте, включены ли WebGL 2 и аппаратное ускорение в браузере.',
+        scene: 'Не удалось подготовить игровую сцену. Повторите запуск.',
+        timeout: 'Загрузка заняла слишком много времени. Повторите запуск.',
+      }
+      const watchdog = setTimeout(() => fail('timeout'), 20000)
+      function fail(reason) {
+        if (root.dataset.boot === 'error') return
+        clearTimeout(watchdog)
+        root.dataset.boot = 'error'
+        root.dataset.bootError = reason
+        game.hidden = true
+        game.inert = true
+        document.getElementById('startup-heading').textContent = 'Игра не запустилась'
+        message.textContent = errors[reason] || errors.scene
+        bar.hidden = true
+        retry.hidden = false
+      }
+      document.addEventListener('food-empire:phase', event => {
+        if (root.dataset.boot === 'loading') {
+          message.textContent = event.detail
+          bar.value = .8
+        }
+      })
+      document.addEventListener('food-empire:failure', event => fail(event.detail))
+      window.addEventListener('error', event => {
+        const failed = event.target
+        if (root.dataset.boot === 'loading' && failed instanceof HTMLScriptElement &&
+            failed.type === 'module' && !failed.src.includes('/@vite/client')) fail('files')
+      }, true)
+      document.addEventListener('food-empire:ready', () => {
+        if (root.dataset.boot !== 'loading') return
+        clearTimeout(watchdog)
+        root.dataset.boot = 'ready'
+        game.inert = false
+        performance.mark('food-empire:ready')
+        const url = new URL(location.href)
+        if (url.searchParams.has('_retry')) {
+          url.searchParams.delete('_retry')
+          history.replaceState(history.state, '', url)
+        }
+      }, { once: true })
+      retry.addEventListener('click', () => {
+        const url = new URL(location.href)
+        url.searchParams.set('_retry', String(Date.now()))
+        location.replace(url)
+      })
+    })()
+  </script>
+  <script type="module" src="/src/bootstrap.ts"></script>
+</body>
+</html>

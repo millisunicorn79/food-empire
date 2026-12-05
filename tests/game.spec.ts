@@ -1,0 +1,147 @@
+import { expect, test, type Page } from '@playwright/test'
+const key3 = 'food-empire.v3'
+const key2 = 'food-empire.v2'
+const base = (coins:number,levels:number[]=[1,0,0])=>({coins,levels,orders:0,sold:0,sound:false})
+const data = (page:Page)=>page.evaluate(key=>JSON.parse(localStorage.getItem(key)!),key3)
+async function seed(page:Page,key:string,state:Record<string,unknown>) {
+  await page.addInitScript(({key,state})=>{
+    if(localStorage.getItem(key)===null) localStorage.setItem(key,JSON.stringify(state))
+  },{key,state})
+}
+
+test('first order pays only after handoff and buys the first upgrade in the scene',async({page})=>{
+  const faults:string[]=[]
+  page.on('pageerror', fault=>faults.push(fault.message))
+  await page.goto('/')
+  const classic = page.locator('.station-pin[data-station="0"]')
+  await expect(page.locator('#world canvas')).toBeVisible()
+  await expect(page.locator('#coins')).toHaveText('0')
+  await expect(page.locator('.order[data-station="0"] b').first()).toHaveText('1')
+  await expect(classic).toBeDisabled()
+  await expect(classic.locator('.pin-cost')).toHaveText('10')
+  await expect(page.locator('.meter:visible')).toHaveCount(1)
+  await expect(page.locator('#coins')).toHaveText('0')
+  await expect(page.locator('#coins')).toHaveText('5',{timeout:35000})
+  await expect(page.locator('#sales')).toHaveText('1 заказ')
+  const first = await data(page)
+  expect(first.paid[0]).toBeGreaterThan(0)
+  expect(first.income[0][0]).toBeGreaterThanOrEqual(5)
+  expect(first.income[0][0]).toBeLessThanOrEqual(10)
+  await expect(classic).toBeEnabled({timeout:35000})
+  expect((await data(page)).income[1][0]).toBeGreaterThanOrEqual(15)
+  expect((await data(page)).income[1][0]).toBeLessThanOrEqual(30)
+  await classic.click()
+  await page.locator('#stations-tab').click()
+  await expect(page.locator('#level-0')).toHaveText('2')
+  await expect(page.locator('#forecast-0')).toContainText('→')
+  await page.keyboard.press('Escape')
+  await page.locator('#settings').click()
+  await page.locator('#pause').click()
+  await expect(page.locator('#status')).toHaveText('Пауза')
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(page.viewportSize()!.width)
+  expect(faults).toEqual([])
+})
+
+test('service counters unlock in sequence, bulk upgrades work, and global bonuses are purchasable',async({page})=>{
+  await seed(page,key3,{...base(1_000_000),orders:55,sold:55})
+  await page.goto('/')
+  await page.locator('#stations-tab').click()
+  await expect(page.locator('#buy-2')).toBeDisabled()
+  await page.locator('#buy-1').click()
+  await page.locator('#buy-2').click()
+  await page.locator('#qty-10').click()
+  await page.locator('#buy-0').click()
+  await expect(page.locator('#level-0')).toHaveText('11')
+  await expect(page.locator('#forecast-0')).toHaveText(/Оценка: .* → .* монет\/мин/)
+  await page.locator('#qty-max').click()
+  await page.locator('#buy-1').click()
+  await expect(page.locator('#level-1')).toHaveText('100')
+  await page.locator('#close').click()
+  await page.locator('#progress-tab').click()
+  await page.locator('#buy-perk').click()
+  await expect(page.locator('.next-perk')).toContainText('Горячие печи I')
+  expect((await data(page)).global).toBe(1)
+})
+
+test('migrates the v0.2 save and persists staff and equipment upgrades',async({page})=>{
+  const old = {coins:5000,sold:66,orders:42,levels:[23,17,9],chefs:1,cashiers:2,traffic:1}
+  await seed(page,key2,old)
+  await page.goto('/')
+  await expect(page.locator('#coins')).toHaveText('5\u00a0000')
+  const migrated=await data(page)
+  expect(migrated.levels).toEqual(old.levels)
+  expect(migrated.sold).toBe(old.sold)
+  expect(migrated.cashiers).toBe(old.cashiers)
+  await page.locator('#team-tab').click()
+  await page.locator('#hire-chefs').click()
+  await page.locator('#hire-cashiers').click()
+  await page.locator('#hire-walking').click()
+  await page.locator('#hire-prep').click()
+  expect(await data(page)).toMatchObject({chefs:2,cashiers:3,walking:1,prep:1})
+  await page.reload()
+  expect(await data(page)).toMatchObject({levels:old.levels,chefs:2,cashiers:3,walking:1,prep:1})
+  expect(await page.evaluate(key=>JSON.parse(localStorage.getItem(key)!),key2)).toEqual(old)
+})
+
+test('fully staffed physical lanes hand off repeated multi-portion orders without stalls',async({page})=>{
+  const faults:string[]=[]
+  page.on('pageerror', fault=>faults.push(fault.message))
+  await seed(page,key3,{...base(50,[55,55,55]),global:28,chefs:3,cashiers:3,traffic:4,walking:4,prep:4})
+  await page.addInitScript(()=>{ Math.random=()=>.04 })
+  await page.goto('/')
+  for(const station of [0,1,2]) {
+    const row = page.locator('.order[data-station="'+station+'"]:visible').first()
+    await expect(row.locator('b')).toHaveText('3')
+  }
+  await expect.poll(async()=> (await data(page)).paid.every((n:number)=>n>0),{timeout:45000}).toBe(true)
+  const paid = (await data(page)).paid
+  await expect.poll(async()=> (await data(page)).paid.every((n:number,i:number)=>n>paid[i]),{timeout:45000}).toBe(true)
+  const served = await data(page)
+  expect(served.sold).toBe(served.orders*3)
+  expect(served.coins).toBe(served.lifetime+50)
+  expect(served.tips).toBeGreaterThan(0)
+  await expect.poll(async()=>new Set(await page.locator('.order[data-look]').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('data-look')))).size,{timeout:35000}).toBeGreaterThanOrEqual(20)
+  expect(faults).toEqual([])
+})
+
+test('returning offline credits one capped payout and preserves it on reload',async({page})=>{
+  await page.addInitScript(key=>{
+    if(localStorage.getItem(key)===null) {
+      localStorage.setItem(key,JSON.stringify({coins:50,sold:5,orders:5,levels:[1,0,0],active:60,
+        income:[[59,120]],lastSeen:Date.now()-8*3600*1000,sound:false}))
+    }
+  },key3)
+  await page.goto('/')
+  await expect(page.locator('#panel-title')).toHaveText('С возвращением')
+  expect(await data(page)).toMatchObject({coins:14450,offline:14400,orders:5})
+  await page.locator('#accept-offline').click()
+  await expect(page.locator('#panel')).toBeHidden()
+  await page.reload()
+  await expect(page.locator('#panel')).toBeHidden()
+  expect((await data(page)).offline).toBe(14400)
+})
+
+test('the last perk completes the venue and exposes the next restaurant handoff',async({page})=>{
+  await seed(page,key3,{...base(1_000_000,[100,100,100]),global:29,orders:380,sold:810})
+  await page.goto('/')
+  await page.locator('#progress-tab').click()
+  await page.locator('#buy-perk').click()
+  await expect(page.locator('#panel-title')).toHaveText('Пончиковая завершена')
+  await expect(page.locator('#progress-value')).toHaveText('100%')
+  await expect(page.locator('[data-next-restaurant="restaurant-2"]')).toBeVisible()
+  await page.locator('#end-finale').click()
+  expect(await data(page)).toMatchObject({global:30,finaleSeen:true})
+})
+
+test('captures the v0.3 shoreline and income forecast',async({page},testInfo)=>{
+  await seed(page,key3,{...base(540,[28,13,0]),global:6,chefs:1,cashiers:1,orders:28,sold:53,active:60,income:[[26,72],[55,124]]})
+  await page.addInitScript(()=>{ Math.random=()=>.24 })
+  await page.goto('/')
+  await expect(page.locator('.meter:visible').first()).toBeVisible()
+  const profile=testInfo.project.name.includes('iPhone')?'iphone':'macbook'
+  const output=process.env.FOOD_EMPIRE_CAPTURE
+  await page.screenshot({path:output?output+'/'+profile+'-game.png':testInfo.outputPath('game.png'),scale:'css'})
+  await page.locator('#stations-tab').click()
+  await expect(page.locator('#forecast-0')).toBeVisible()
+  await page.screenshot({path:output?output+'/'+profile+'-upgrades.png':testInfo.outputPath('upgrades.png'),scale:'css',animations:'disabled'})
+})

@@ -1,0 +1,63 @@
+import { globalUpgrades, incomePerMinute, MAX_GLOBAL, MILESTONES, nextRestaurant, restaurantProgress, restaurantTier, RESTAURANT_MILESTONES, stations, type Progress } from './economy.ts'
+import { icon } from './icons.ts'
+
+const clockFormat = new Intl.NumberFormat('ru-RU')
+export const money = (n:number) => clockFormat.format(Math.round(n))
+export const tierNames = ['Обычная','Улучшенная','Профессиональная','Премиальная','Премиальная+','Максимальная']
+export function duration(seconds:number) {
+  const whole = Math.floor(seconds)
+  const hours = Math.floor(whole/3600), minutes = Math.floor(whole/60)%60
+  return hours>0 ? `${hours} ч ${minutes} мин` : minutes>0 ? `${minutes} мин ${whole%60} с` : `${whole} с`
+}
+export function goal(state:Progress) {
+  if(nextRestaurant(state)) return 'Пончиковая завершена'
+  if(state.orders===0) return 'Обслужите первого гостя'
+  if(state.levels[0]===1) return 'Улучшите печь за 10 монет'
+  if(state.levels[0]<3 && state.orders<6) return 'Улучшите классическую печь'
+  if(state.chefs+state.cashiers===0 && state.levels[1]===0) return `Наймите сотрудника · ${Math.min(9,state.orders)}/9 заказов`
+  if(state.levels[1]===0) return `Откройте ваниль · ${Math.min(stations[1].orders,state.orders)}/${stations[1].orders} заказов`
+  if(state.levels[2]===0) return `Откройте чернику · ${Math.min(stations[2].orders,state.orders)}/${stations[2].orders} заказов`
+  const level = Math.min(...state.levels)
+  const next = MILESTONES.find(m=>m>level)
+  return next ? `Улучшите все печи до уровня ${next}` : `Улучшения ресторана · ${state.global}/${MAX_GLOBAL}`
+}
+export function perkMarkup(state:Progress,coin:string) {
+  const percent = Math.floor(restaurantProgress(state)+1e-8)
+  const tier = restaurantTier(state)
+  const openCount = state.levels.filter(Boolean).length
+  const next = globalUpgrades[state.global]
+  const good = next && state.coins>=next.cost && openCount>=next.stations
+  return `<section class="progress-card">
+      <div class="progress-top"><strong>${goal(state)}</strong><b>${percent}%</b></div>
+      <progress max="100" value="${percent}" aria-label="Развитие пончиковой"></progress>
+      <div class="reward-tiers">${RESTAURANT_MILESTONES.map((m,i)=>`<span class="${i<tier?'won':''}">${icon(i<tier?'check':'star')}${m}%</span>`).join('')}</div>
+      <small>Каждый этап умножает цену всех блюд на 1,10.</small>
+    </section>
+    ${next?`<article class="card next-perk">
+      <span class="tab-icon gold">${icon('star')}</span>
+      <div class="card-main"><strong>${next.title}</strong><small>${next.detail}</small><div class="team-level">Улучшение ${state.global+1} / ${MAX_GLOBAL}${openCount<next.stations?` · нужно станций: ${next.stations}`:''}</div></div>
+      <button id="buy-perk" class="buy" ${good?'':'disabled'}>${coin}${money(next.cost)}</button>
+    </article>`:`<div class="progress-done">${icon('check')} Все ${MAX_GLOBAL} улучшений куплены.</div>`}
+    ${nextRestaurant(state)?'<button id="open-finale" class="setting-row">Итоги пончиковой</button>':''}
+    <details class="perk-catalog"><summary>Все улучшения · ${state.global}/${MAX_GLOBAL}</summary>
+      <ol>${globalUpgrades.map((perk,i)=>`<li class="${i<state.global?'won':''}"><strong>${perk.title}</strong><span>${perk.detail}</span></li>`).join('')}</ol>
+    </details>`
+}
+
+export function finaleMarkup(state:Progress) {
+  const values = [
+    ['Заказы',money(state.orders)],['Порции',money(state.sold)],['Активная смена',duration(state.active)],
+    ['Выручка v0.3',money(state.lifetime)],['Чаевые v0.3',money(state.tips)],['Офлайн v0.3',money(state.offline)],
+  ]
+  const next = nextRestaurant(state)!
+  return `<div class="finale-hero"><img src="/donut.svg" alt=""><b>100%</b><span>Сладкий причал</span></div>
+    <div class="result-grid">${values.map(([label,value])=>`<div><small>${label}</small><b>${value}</b></div>`).join('')}</div>
+    <p class="next-venue" data-next-restaurant="${next.id}">${icon('check')} Доступ к следующему ресторану открыт</p>
+    <button id="end-finale" class="buy wide-buy">Продолжить смену</button>`
+}
+export function offlineMarkup(state:Progress,coin:string) {
+  const notice = state.offlineNotice!
+  return `<div class="offline-hero"><img src="/donut.svg" alt=""><div><small>За ${duration(notice.seconds)} отсутствия</small><b>${coin} +${money(notice.coins)}</b></div></div>
+    <p class="offline-rate">50% от измеренной выручки ${money(incomePerMinute(state))} монет/мин. Максимум за один период — 4 часа.</p>
+    <button id="accept-offline" class="buy wide-buy">К работе</button>`
+}

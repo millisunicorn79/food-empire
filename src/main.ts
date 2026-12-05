@@ -1,0 +1,462 @@
+import * as T from 'three'
+import { buyGlobal, buyStation, buyTeam, checkpoint, globalUpgrades, grantOffline, incomePerMinute, LEGACY_KEY, MAX_LEVEL, MILESTONES, nextRestaurant, portionOdds, PREVIOUS_KEY, preparationTime, quote, readProgress, restaurantProgress, restaurantTier, SAVE_KEY, staffForStation, stationIds, stations, stationStats, team, unitPrice, type Quantity, type Station, type TeamUpgrade } from './economy.ts'
+import { stationProjection } from './throughput.ts'
+import { createAudio } from './audio.ts'
+import { finaleMarkup, goal, money, offlineMarkup, perkMarkup, tierNames } from './progression.ts'
+import { icon } from './icons.ts'
+import { DECK_Y, LANE_X, OVEN_Z } from './routes.ts'
+import { createService } from './service.ts'
+import { createWorld } from './world.ts'
+
+const get = (id:string) => document.getElementById(id)!
+const stage = get('world')
+const markers = get('markers')
+const effects = get('effects')
+const balance = get('coins').parentElement!
+const dialog = get('panel') as HTMLDialogElement
+const motion = matchMedia('(prefers-reduced-motion: reduce)').matches ? .25 : 1
+const coin = '<i class="coin" aria-hidden="true"></i>'
+const number = new Intl.NumberFormat('ru-RU')
+const format = (n:number) => number.format(n)
+const brief = new Intl.NumberFormat('ru-RU',{notation:'compact',maximumFractionDigits:1})
+const vector = new T.Vector3()
+let messageTimer = 0
+
+function load(key:string) {
+  try { return localStorage.getItem(key) } catch { return null }
+}
+const progress = readProgress(load(SAVE_KEY),load(PREVIOUS_KEY),load(LEGACY_KEY))
+const audio = createAudio(()=>progress.sound)
+function save(updateClock = true) {
+  if(updateClock) checkpoint(progress,Date.now())
+  try {
+    localStorage.setItem(SAVE_KEY,JSON.stringify(progress))
+    return true
+  } catch { return false }
+}
+function notify(text:string) {
+  const box = get('message')
+  box.textContent = text
+  box.classList.add('visible')
+  clearTimeout(messageTimer)
+  messageTimer = window.setTimeout(() => box.classList.remove('visible'),2300)
+}
+
+export function start() {
+  const world = createWorld(stage)
+
+  let quantity:Quantity = 1
+  let paused = false
+  let time = 0
+  let panel: 'stations'|'team'|'settings'|'progress'|'offline'|'finale' = 'stations'
+  let stageWidth = stage.clientWidth, stageHeight = stage.clientHeight
+  const body = get('panel-body')
+  const pins:HTMLButtonElement[] = []
+  const teamKeys = Object.keys(team) as TeamUpgrade[]
+
+  function screen(x:number,y:number,z:number) {
+    vector.set(x,y,z).project(world.camera)
+    return {x:(vector.x*.5+.5)*stageWidth,y:(.5-vector.y*.5)*stageHeight}
+  }
+  function project(el:HTMLElement,x:number,y:number,z:number) {
+    const point = screen(x,y,z)
+    el.style.transform = `translate3d(${point.x.toFixed(1)}px,${point.y.toFixed(1)}px,0) translate(-50%,-100%)`
+  }
+  function flashBalance() {
+    balance.classList.remove('pulse')
+    void balance.offsetWidth
+    balance.classList.add('pulse')
+  }
+
+  function flyCoins(amount:number,x:number,z:number,tip:number,perfect:boolean) {
+    const start = screen(x,DECK_Y+1.23,z)
+    const target = balance.getBoundingClientRect()
+    const dx = target.left+17-start.x, dy = target.top+target.height/2-start.y
+    const text = document.createElement('span')
+    text.className = 'cash'
+    text.textContent = '+'+format(amount)+(tip>0?' · чаевые +'+format(tip):'')
+    if(perfect) text.classList.add('perfect')
+    text.style.left = `${start.x}px`
+    text.style.top = `${start.y}px`
+    effects.append(text)
+    text.animate([{opacity:1,transform:'translate(-50%,0)'},{opacity:0,transform:'translate(-50%,-32px)'}],{duration:760,easing:'ease-out'}).finished.then(()=>text.remove(),()=>text.remove())
+    if(motion<1) { flashBalance(); return }
+    for(let i=0;i<5;i++) {
+      const spark = document.createElement('i')
+      spark.className = 'coin coin-flight'
+      spark.style.left = `${start.x}px`
+      spark.style.top = `${start.y}px`
+      effects.append(spark)
+      const animation = spark.animate([
+        {transform:'translate(-50%,-50%) scale(.62)',opacity:0},
+        {transform:`translate(${(i-2)*12}px,-${27+Math.abs(i-2)*6}px) scale(1)`,opacity:1,offset:.26},
+        {transform:`translate(${dx*.5+(i-2)*9}px,${dy*.54-37}px) scale(.96)`,opacity:1,offset:.65},
+        {transform:`translate(${dx}px,${dy}px) scale(.55)`,opacity:.25},
+      ],{delay:i*44,duration:660,easing:'cubic-bezier(.12,.54,.36,1)',fill:'both'})
+      animation.finished.then(()=>{ spark.remove(); if(i===4) flashBalance() },()=>spark.remove())
+    }
+  }
+
+  function burst(id:Station) {
+    if(motion<1) return
+    const start = screen(LANE_X[id],DECK_Y+1.33,OVEN_Z)
+    for(let i=0;i<12;i++) {
+      const piece = document.createElement('span')
+      piece.className = 'spark'
+      piece.style.left = `${start.x}px`
+      piece.style.top = `${start.y}px`
+      piece.style.background = ['#ea86a6','#f5c254','#e1efc9','#fff0d6'][i%4]
+      effects.append(piece)
+      const angle = i*Math.PI/6
+      const range = 39+(i%3)*16
+      const endX = Math.cos(angle)*range, endY = Math.sin(angle)*range-15
+      piece.animate([{opacity:1,transform:'scale(.4)'},{opacity:0,transform:`translate(${endX}px,${endY}px) rotate(${i*26}deg) scale(1.15)`}],{duration:560,easing:'ease-out'}).finished.then(()=>piece.remove(),()=>piece.remove())
+    }
+  }
+
+  const service = createService(world.scene,markers,progress,{
+    project,
+    completed(reward,x,z) {
+      save()
+      update()
+      flyCoins(reward.amount,x,z,reward.tip,reward.perfect)
+    },
+  },motion)
+
+  function finishIfReady() {
+    if(!nextRestaurant(progress) || progress.finaleSeen || progress.offlineNotice) return
+    progress.finaleSeen=true
+    save()
+    showPanel('finale')
+    void audio.chime('finish')
+  }
+
+  function celebrateStage(previous:number) {
+    const current = restaurantTier(progress)
+    if(current<=previous) return
+    for(const id of stationIds) if(progress.levels[id]>0) burst(id)
+    notify(`Пончиковая: этап ${current*20}%. Цена всех блюд выросла на 10%.`)
+    if(current<5) void audio.chime('tier')
+    finishIfReady()
+  }
+
+  const action = (id:Station) => {
+    const opening = progress.levels[id]===0
+    const oldTier = stationStats(progress.levels[id]).tier
+    const oldStage = restaurantTier(progress)
+    const purchased = buyStation(progress,id,quantity)
+    if(!purchased) return
+    if(opening) {
+      world.setStation(id,true,time)
+      service.open(id,true)
+    }
+    const tier = stationStats(purchased.target).tier
+    world.setTier(id,tier,time)
+    save()
+    update(true)
+    burst(id)
+    notify(opening ? `Открыта станция «${stations[id].title}»` :
+      tier>oldTier ? `${tierNames[tier]} печь · уровень ${purchased.target}` : `${stations[id].title} · уровень ${purchased.target}`)
+    if(tier>oldTier || opening) void audio.chime('tier')
+    celebrateStage(oldStage)
+  }
+
+  for(const id of stationIds) {
+    world.setStation(id,progress.levels[id]>0)
+    world.setTier(id,stationStats(progress.levels[id]).tier)
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'station-pin'
+    button.dataset.station = String(id)
+    button.dataset.flavor = String(id)
+    button.innerHTML = `<span class="pin-icon"></span><span class="pin-name">${stations[id].title}</span><span class="pin-cost"></span>`
+    button.addEventListener('click',()=>action(id))
+    markers.append(button)
+    pins.push(button)
+  }
+
+  function buyLabel(id:Station, offer:ReturnType<typeof quote>) {
+    if(progress.levels[id]>=MAX_LEVEL) return 'Ур. 100'
+    if(progress.levels[id]===0) return format(offer.cost)
+    if(offer.count===0) return format(quote(progress,id,1).cost)
+    return format(offer.cost)
+  }
+  function refreshHud() {
+    const percent = Math.floor(restaurantProgress(progress)+1e-8)
+    get('progress-value').textContent = percent+'%'
+    const meter = get('progress-meter') as HTMLProgressElement
+    meter.value = percent
+    get('next-goal').textContent = goal(progress)
+    get('income-rate').textContent = brief.format(Math.round(incomePerMinute(progress)))+' / мин'
+  }
+
+  function update(refreshPanel = false) {
+    get('coins').textContent = progress.coins<100000 ? format(progress.coins) : brief.format(progress.coins)
+    balance.title = format(progress.coins)+' монет'
+    refreshHud()
+    const ending = progress.orders%10===1 && progress.orders%100!==11 ? 'заказ' : [2,3,4].includes(progress.orders%10) && ![12,13,14].includes(progress.orders%100) ? 'заказа' : 'заказов'
+    get('sales').textContent = `${format(progress.orders)} ${ending}`
+    for(const id of stationIds) {
+      const level = progress.levels[id]
+      const offer = quote(progress,id,quantity)
+      const button = pins[id]
+      button.disabled = !offer.affordable
+      const glyph = level===0?'lock':level===MAX_LEVEL?'check':'up'
+      button.querySelector('.pin-icon')!.innerHTML = icon(glyph)
+      const shownCost = offer.count===0 ? quote(progress,id,1).cost : offer.cost
+      button.querySelector('.pin-cost')!.innerHTML = level===MAX_LEVEL?'100':coin+(shownCost<10000?format(shownCost):brief.format(shownCost))
+      button.setAttribute('aria-label',`${level===0?'Открыть':'Улучшить'} «${stations[id].title}» · ${buyLabel(id,offer)} монет`)
+      button.classList.toggle('locked',level===0)
+      button.title = level===0 && progress.orders<offer.orders ? `${progress.orders} / ${offer.orders} заказов` : button.getAttribute('aria-label')!
+    }
+    if(dialog.open) {
+      if(refreshPanel) renderPanel()
+      else syncPanelOffers()
+    }
+  }
+
+  function offerLabel(id:Station, offer:ReturnType<typeof quote>) {
+    const level = progress.levels[id]
+    return level===0?'Открыть':level===MAX_LEVEL?'Максимум':offer.count>1?`+${offer.count} ур.`:'Улучшить'
+  }
+
+  function syncPanelOffers() {
+    if(panel==='stations') for(const id of stationIds) {
+      const offer = quote(progress,id,quantity)
+      const button = get('buy-'+id) as HTMLButtonElement
+      const label = button.querySelector('span')
+      const cost = button.querySelector('.offer-cost')
+      if(label) label.textContent = offerLabel(id,offer)
+      if(cost) cost.textContent = buyLabel(id,offer)
+      button.disabled = !offer.affordable
+      const forecast = get('forecast-'+id)
+      if(forecast) forecast.textContent = forecastText(id,offer)
+      const gate = document.getElementById('gate-'+id)
+      if(gate) gate.textContent = unlockText(offer)
+    }
+    if(panel==='team') for(const key of teamKeys) {
+      const cost = team[key].costs[progress[key]]
+      const button = get('hire-'+key) as HTMLButtonElement
+      button.disabled = cost===undefined || cost>progress.coins || progress.orders<team[key].orders
+      get('level-'+key).textContent = teamLevel(key)
+    }
+    if(panel==='progress') {
+      const offer = globalUpgrades[progress.global]
+      const button = document.getElementById('buy-perk') as HTMLButtonElement|null
+      if(button && offer) button.disabled = progress.coins<offer.cost || progress.levels.filter(Boolean).length<offer.stations
+    }
+  }
+
+  function unlockText(offer:ReturnType<typeof quote>) {
+    return offer.requiresPrevious ? 'Сначала откройте ваниль' : `Заказы: ${Math.min(progress.orders,offer.orders)} / ${offer.orders}`
+  }
+  function forecastText(id:Station, offer:ReturnType<typeof quote>) {
+    const current = stationProjection(progress,id)
+    if(progress.levels[id]===MAX_LEVEL) return `Оценка: ${money(current)} монет/мин`
+    const target = offer.count>0?offer.target:Math.min(MAX_LEVEL,progress.levels[id]+1)
+    return `Оценка: ${money(current)} → ${money(stationProjection(progress,id,target))} монет/мин`
+  }
+
+  function teamLevel(key:TeamUpgrade) {
+    const item = team[key]
+    const count = `${progress[key]} / ${item.costs.length}`
+    return progress.orders<item.orders ? `${count} · ${progress.orders}/${item.orders} заказов` : count
+  }
+
+  function statMarkup(id:Station,level:number) {
+    const next = MILESTONES.find(milestone=>milestone>level)
+    const odds = portionOdds(progress,level)
+    const order = odds.three>0?'1–3':odds.two>0?'1–2':'1'
+    const cooking = preparationTime(progress,level,staffForStation(progress,id,'chefs'),1).toLocaleString('ru-RU',{maximumFractionDigits:2})
+    return `<div class="station-stats"><span>${coin}<b>${format(unitPrice(progress,level))}</b> за шт.</span><span>${icon('traffic')} <b>${cooking}</b> с</span><span><img src="/donut.svg" alt=""><b>${order}</b> порц.</span></div>
+      <div class="checkpoints" aria-label="Контрольные уровни станции ${stations[id].title}">${MILESTONES.map(m=>`<span class="${level>=m?'hit':''} ${next===m?'next':''}">${m}</span>`).join('')}</div>`
+  }
+
+  function renderPanel() {
+    const focused = document.activeElement as HTMLElement | null
+    const actionId = focused?.id
+    const focusTarget = focused && body.contains(focused)
+    if (panel==='stations') {
+      get('panel-title').textContent = 'Станции'
+      get('panel-description').textContent = 'Оценка выручки до и после улучшения'
+      body.innerHTML = `<div class="quantity" aria-label="Количество уровней за покупку">${([[1,'×1'],[10,'×10'],['max','MAX']] as const).map(([value,label])=>`<button id="qty-${value}" data-qty="${value}" aria-pressed="${quantity===value}">${label}</button>`).join('')}</div>
+        <div class="card-list">${stationIds.map(id=>{
+          const level = progress.levels[id]
+          const offer = quote(progress,id,quantity)
+          const stats = level>0 ? statMarkup(id,level) : `<div class="locked-copy" id="gate-${id}">${unlockText(offer)}</div>`
+          const label = offerLabel(id,offer)
+          return `<article class="card station-card" data-flavor="${id}">
+            <span class="food-icon"><img src="/donut.svg" alt=""></span>
+            <div class="card-main"><strong>${stations[id].title}</strong><small>${level>0?`Уровень <b id="level-${id}">${level}</b> / 100 · ${tierNames[stationStats(level).tier]}`:stations[id].subtitle}</small>${stats}<p id="forecast-${id}" class="forecast">${forecastText(id,offer)}</p></div>
+            <button id="buy-${id}" data-buy="${id}" class="buy" ${offer.affordable?'':'disabled'}><span>${label}</span>${level===MAX_LEVEL?icon('check'):`<span>${coin}<b class="offer-cost">${buyLabel(id,offer)}</b></span>`}</button></article>`
+        }).join('')}</div>`
+    } else if (panel==='team') {
+      get('panel-title').textContent = 'Команда'
+      get('panel-description').textContent = 'Нанимайте сотрудников и приглашайте гостей'
+      const icons = {chefs:'chef',cashiers:'cashier',traffic:'traffic',walking:'traffic',prep:'oven'} as const
+      body.innerHTML = `<div class="card-list team-list">${teamKeys.map(key=>{
+        const item = team[key], cost = item.costs[progress[key]]
+        return `<article class="card team-card"><span class="tab-icon ${key==='chefs'?'green':key==='cashiers'?'pink':'gold'}">${icon(icons[key])}</span>
+          <div class="card-main"><strong>${item.title}</strong><small>${item.detail}</small><div class="team-level" id="level-${key}">${teamLevel(key)}</div></div>
+          <button id="hire-${key}" data-hire="${key}" class="buy" ${cost===undefined||cost>progress.coins||progress.orders<item.orders?'disabled':''}>${cost===undefined?'Готово':coin+format(cost)}</button></article>`
+      }).join('')}</div>`
+    } else if (panel==='progress') {
+      get('panel-title').textContent = 'Развитие'
+      get('panel-description').textContent = 'Станции и улучшения определяют прогресс заведения'
+      body.innerHTML = perkMarkup(progress,coin)
+    } else if (panel==='offline') {
+      get('panel-title').textContent = 'С возвращением'
+      get('panel-description').textContent = 'Доход рассчитан по выручке перед уходом'
+      body.innerHTML = offlineMarkup(progress,coin)
+    } else if (panel==='finale') {
+      get('panel-title').textContent = 'Пончиковая завершена'
+      get('panel-description').textContent = 'Все три печи на уровне 100 и 30 улучшений куплены'
+      body.innerHTML = finaleMarkup(progress)
+    } else {
+      get('panel-title').textContent = 'Настройки'
+      get('panel-description').textContent = 'Прогресс сохраняется в этом браузере'
+      body.innerHTML = `<button id="pause" class="setting-row">${icon(paused?'play':'pause')} ${paused?'Продолжить игру':'Поставить на паузу'}</button>
+        <button id="sound" class="setting-row" aria-pressed="${progress.sound}">${icon('star')} Звук: ${progress.sound?'включён':'выключен'}</button>
+        <p class="save-state">${icon('check')} ${save()?'Прогресс сохранён':'Хранилище недоступно'}</p>`
+    }
+    if(focusTarget && actionId) {
+      const replacement = document.getElementById(actionId) as HTMLButtonElement | null
+      if(replacement && !replacement.disabled) replacement.focus({preventScroll:true})
+    }
+  }
+
+  function showPanel(next:typeof panel) {
+    panel = next
+    renderPanel()
+    dialog.scrollTop = 0
+    if(!dialog.open) {
+      dialog.showModal()
+      get('panel-title').focus({preventScroll:true})
+    }
+  }
+  get('settings').innerHTML = icon('settings')
+  get('zoom').innerHTML = icon('zoom')
+  get('close').innerHTML = icon('close')
+  get('stations-tab').querySelector('.tab-icon')!.innerHTML = icon('oven')
+  get('team-tab').querySelector('.tab-icon')!.innerHTML = icon('staff')
+  get('stations-tab').addEventListener('click',()=>showPanel('stations'))
+  get('team-tab').addEventListener('click',()=>showPanel('team'))
+  get('progress-tab').querySelector('.tab-icon')!.innerHTML = icon('star')
+  get('progress-tab').addEventListener('click',()=>showPanel('progress'))
+  get('progress-hud').addEventListener('click',()=>showPanel('progress'))
+  get('settings').addEventListener('click',()=>showPanel('settings'))
+  get('close').addEventListener('click',()=>dialog.close())
+  dialog.addEventListener('close',()=>{
+    if(panel==='offline') {
+      progress.offlineNotice=null
+      save()
+      finishIfReady()
+    }
+  })
+  dialog.addEventListener('click',event=>{ if(event.target===dialog) dialog.close() })
+  get('zoom').addEventListener('click',()=>{
+    const zoomed = world.toggleZoom()
+    get('zoom').setAttribute('aria-pressed',String(zoomed))
+    get('zoom').setAttribute('aria-label',zoomed?'Отдалить камеру':'Приблизить камеру')
+  })
+  body.addEventListener('click',event=>{
+    const button = (event.target as HTMLElement).closest('button')
+    if(!button) return
+    if(button.dataset.qty) {
+      quantity = button.dataset.qty==='max'?'max':Number(button.dataset.qty) as 1|10
+      update(true)
+    }
+    if(button.dataset.buy!==undefined) action(Number(button.dataset.buy) as Station)
+    if(button.dataset.hire) {
+      const key = button.dataset.hire as TeamUpgrade
+      if(buyTeam(progress,key)) {
+        service.setStaff(true)
+        world.invalidate()
+        save()
+        update(true)
+        notify({chefs:'Повар нанят',cashiers:'Кассир нанят',traffic:'Поток гостей вырос',walking:'Работники идут быстрее',prep:'Печи готовят быстрее'}[key])
+      }
+    }
+    if(button.id==='buy-perk') {
+      const oldStage=restaurantTier(progress)
+      const perk=buyGlobal(progress)
+      if(perk) {
+        service.setStaff(true)
+        world.invalidate()
+        save()
+        update(true)
+        notify(perk.title)
+        void audio.chime('perk')
+        celebrateStage(oldStage)
+      }
+    }
+    if(button.id==='accept-offline' || button.id==='end-finale') dialog.close()
+    if(button.id==='open-finale') showPanel('finale')
+    if(button.id==='sound') {
+      progress.sound=!progress.sound
+      if(progress.sound) void audio.chime('perk')
+      save()
+      update(true)
+    }
+    if(button.id==='pause') {
+      paused = !paused
+      get('status').textContent = paused?'Пауза':'Открыто'
+      get('status').classList.toggle('paused',paused)
+      update(true)
+    }
+  })
+  const display = () => {
+    stageWidth = stage.clientWidth
+    stageHeight = stage.clientHeight
+    service.project()
+    for(const id of stationIds) project(pins[id],LANE_X[id]+.90,DECK_Y+.37,OVEN_Z+.57)
+    world.render(time,motion)
+  }
+  let previous = performance.now()
+  let lastHudAt = -1
+  let lastSaveAt = progress.active
+  document.addEventListener('visibilitychange',()=>{
+    previous = performance.now()
+    if(document.hidden) save()
+    else {
+      grantOffline(progress,Date.now())
+      save(false)
+      update()
+      if(progress.offlineNotice) showPanel('offline')
+    }
+  })
+  window.addEventListener('pagehide',()=>save(!document.hidden))
+  function frame(now:number) {
+    if(document.documentElement.dataset.boot==='error') return
+    let elapsed = Math.max(0,Math.min(1,(now-previous)/1000))
+    previous = now
+    if(!paused && !document.hidden) {
+      while(elapsed>0) {
+        const dt = Math.min(elapsed,.084)
+        elapsed -= dt
+        time += dt
+        progress.active += dt
+        service.tick(dt)
+      }
+    }
+    if(Math.floor(progress.active)!==lastHudAt) {
+      lastHudAt=Math.floor(progress.active)
+      refreshHud()
+    }
+    if(progress.active-lastSaveAt>=4) {
+      lastSaveAt=progress.active
+      save()
+    }
+    display()
+    requestAnimationFrame(frame)
+  }
+  display()
+  world.assertReady()
+  grantOffline(progress,Date.now())
+  save(false)
+  update()
+  if(progress.offlineNotice) showPanel('offline')
+  else finishIfReady()
+  requestAnimationFrame(frame)
+  return world.canvas
+}
