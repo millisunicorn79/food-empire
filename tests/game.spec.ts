@@ -126,6 +126,7 @@ test('returning offline credits one capped payout and preserves it on reload',as
   await page.locator('#accept-offline').click()
   await expect(page.locator('#panel')).toBeHidden()
   await page.reload()
+  await expect(page.locator('html')).toHaveAttribute('data-boot','ready')
   await expect(page.locator('#panel')).toBeHidden()
   expect((await data(page)).offline).toBe(14400)
 })
