@@ -95,7 +95,19 @@ test('fully staffed physical lanes hand off repeated multi-portion orders withou
   const faults:string[]=[]
   page.on('pageerror', fault=>faults.push(fault.message))
   await seed(page,key3,{...base(50,[55,55,55]),global:28,chefs:3,cashiers:3,traffic:4,walking:4,prep:4})
-  await page.addInitScript(()=>{ Math.random=()=>.04 })
+  await page.addInitScript(()=>{
+    Math.random=()=>.04
+    const observed = new Set<string>()
+    const observer = new MutationObserver(records=>{
+      for(const {target,oldValue} of records) {
+        const node = target as HTMLElement
+        if(oldValue) observed.add(node.dataset.station+':'+oldValue)
+        if(node.dataset.serviceState) observed.add(node.dataset.station+':'+node.dataset.serviceState)
+      }
+      document.documentElement.dataset.trayHistory = Array.from(observed).join(' ')
+    })
+    observer.observe(document,{subtree:true,attributes:true,attributeOldValue:true,attributeFilter:['data-service-state']})
+  })
   await page.goto('/')
   for(const station of [0,1,2]) {
     const row = page.locator('.order[data-station="'+station+'"]:visible').first()
@@ -104,6 +116,11 @@ test('fully staffed physical lanes hand off repeated multi-portion orders withou
   await expect.poll(async()=> (await data(page)).paid.every((n:number)=>n>0),{timeout:45000}).toBe(true)
   const paid = (await data(page)).paid
   await expect.poll(async()=> (await data(page)).paid.every((n:number,i:number)=>n>paid[i]),{timeout:45000}).toBe(true)
+  for(const station of [0,1,2]) {
+    const phases = await page.locator('html').getAttribute('data-tray-history')
+    const seen = new Set(phases?.split(' '))
+    for(const phase of ['cook:0','carry:3','handoff:3','waiting:0']) expect(seen.has(station+':'+phase)).toBe(true)
+  }
   const served = await data(page)
   expect(served.sold).toBe(served.orders*3)
   expect(served.coins).toBe(served.lifetime+50)
@@ -148,7 +165,7 @@ test('frames the queue above equipment and captures the pier and income forecast
   await page.addInitScript(()=>{ Math.random=()=>.24 })
   await page.goto('/')
   await expect(page.locator('.meter:visible').first()).toBeVisible()
-  await expect(page.locator('.brand span')).toHaveText('v0.4.1')
+  await expect(page.locator('.brand span')).toHaveText('v0.4.2')
   const guest = page.locator('.order[data-station="0"]:visible').first()
   const pin = page.locator('.station-pin[data-station="0"]')
   const dock = page.locator('.dock')
