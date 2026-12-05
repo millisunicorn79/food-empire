@@ -42,7 +42,7 @@ export function batchRigid(root:T.Object3D, nested = false, smooth = false) {
   const inverse = root.matrixWorld.clone().invert()
   const pieces:T.Mesh<T.BufferGeometry,T.MeshStandardMaterial>[] = []
   const collect = (object:T.Object3D) => {
-    if(object instanceof T.Mesh && object.material instanceof T.MeshStandardMaterial) pieces.push(object)
+    if(object instanceof T.Mesh && object.material instanceof T.MeshStandardMaterial && !object.material.transparent) pieces.push(object)
   }
   if(nested) root.traverse(collect)
   else root.children.forEach(collect)

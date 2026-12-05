@@ -1,9 +1,26 @@
 import * as T from 'three'
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { StartupError } from './startup-error.ts'
-import { batchRigid, box, cylinder, donut, group, sign } from './models.ts'
+import { batchRigid, box, cylinder, donut, group, mesh, oval, sign } from './models.ts'
 import { stations, stationIds, type Station } from './economy.ts'
 import { COUNTER_Z, DECK_Y, LANE_X, OVEN_Z } from './routes.ts'
 import { createPier } from './pier.ts'
+import { productionStep, type WorkPhase } from './production.ts'
+
+const rounded = new RoundedBoxGeometry(1,1,1,1,.14)
+const curved = (g:T.Group,color:number,x:number,y:number,z:number,w:number,h:number,d:number) =>
+  mesh(g,rounded,color,x,y,z,w,h,d)
+const glass = new T.MeshPhysicalMaterial({
+  color:0xbbf2e7, transparent:true, opacity:.27, roughness:.25, metalness:.02, depthWrite:false,
+})
+const glassPanel = new T.BoxGeometry()
+function pane(parent:T.Group,x:number,y:number,z:number,w:number,h:number,d:number) {
+  const panel=new T.Mesh(glassPanel,glass)
+  panel.position.set(x,y,z)
+  panel.scale.set(w,h,d)
+  parent.add(panel)
+  return panel
+}
 
 export function createWorld(host: HTMLElement) {
   let renderer:T.WebGLRenderer
@@ -72,10 +89,26 @@ export function createWorld(host: HTMLElement) {
     const color = stations[i].color
     const fixtures = group(scene,x,DECK_Y,0)
     const stand = group(fixtures,0,0,COUNTER_Z)
-    counter(stand,2.4,color)
+    const register = counter(stand,2.4,color)
     sign(stand,i===0?'ВЫДАЧА':stations[i].title.toUpperCase(),0,.5,.55,1.4,.34)
     sign(stand,'ВЫДАЧА',0,.52,-.53,1.35,.32).rotation.y = Math.PI
     const oven = group(fixtures,0,0,OVEN_Z)
+    const cooking = group(oven,.57,1.065,.08)
+    const pan = cylinder(cooking,0x51474f,0,0,0,.273,.075,.246)
+    pan.receiveShadow=true
+    const light = new T.Mesh(new T.BoxGeometry(.61,.13,.025),new T.MeshBasicMaterial({color:0xffad5f}))
+    light.position.set(-.37,1.084,-.605)
+    oven.add(light)
+    const batch = [0,1,2].map(n=>{
+      const dough=donut(cooking,(n-1)*.142,.052,(n%2-.5)*.123,.059,0xf2b65f)
+      dough.rotation.x=-Math.PI/2
+      batchRigid(dough,true,true)
+      return dough
+    })
+    const steam = group(cooking)
+    const bubbles=[0,1,2].map(n=>oval(steam,0xffe6c6,(n-1)*.14,.12,.02,.031,.052,.025))
+    cooking.visible=false
+    light.visible=false
     const variants = new Map<number,T.Group>()
     const standard = group(oven)
     buildOven(standard,color,0)
@@ -95,8 +128,11 @@ export function createWorld(host: HTMLElement) {
     box(crate,0xf0c691,0,.43,.407,.74,.09,.051).rotation.z=.51
     box(crate,0xf6d7a2,0,.75,0,1.17,.057,.78)
     batchRigid(pad,true)
+    const trimParent=register.trim.parent!
+    trimParent.remove(register.trim)
     batchRigid(stand,true)
-    return { fixtures, pad, oven, variants, tier:0, time:-1, flash:-1 }
+    trimParent.add(register.trim)
+    return { fixtures, pad, oven, variants, register, cooking, light, batch, steam, bubbles, stage:0, tier:0, time:-1, flash:-1 }
   })
   let previousRender = -1
   return {
@@ -128,8 +164,23 @@ export function createWorld(host: HTMLElement) {
         item.variants.set(tier,variant)
       }
       for(const [key,variant] of item.variants) variant.visible=key===tier
+      item.register.trim.scale.x=1+tier*.10
+      item.register.screen.material.color.setHex(tier>=3?0x8ddcc1:0x9bd5bf)
+      for(let index=0;index<item.register.indicators.length;index++) item.register.indicators[index].visible=index<tier
       item.flash=time??-1
       dirty=true
+    },
+    setProduction(id:Station,phase:WorkPhase,progress:number,portions:number) {
+      const item=equipment[id]
+      item.cooking.visible=phase==='cook'
+      item.stage=productionStep(progress)
+      item.light.visible=item.cooking.visible && item.stage===1
+      item.steam.visible=item.light.visible
+      item.batch.forEach((portion,index)=>{
+        portion.visible=index<portions
+        portion.scale.setScalar(item.stage===0?.043:.059)
+      })
+      item.register.screen.visible=phase==='taking'||phase==='handoff'
     },
     render(time:number, motion:number) {
       if (!dirty && previousRender===time) return
@@ -142,6 +193,11 @@ export function createWorld(host: HTMLElement) {
         item.fixtures.scale.setScalar(Math.max(.02,1-(1-bounce)*motion))
         const flash = item.flash<0?1:Math.min(1,(time-item.flash)/.52)
         item.oven.scale.setScalar(1+Math.sin(flash*Math.PI)*.11*motion)
+        if(item.steam.visible) item.bubbles.forEach((bubble,index)=>{
+          const cycle=(time*1.35+index*.31)%1
+          bubble.position.y=.12+cycle*.40*motion
+          bubble.scale.setScalar(.032*(1-cycle*.75))
+        })
       }
       renderer.render(scene,camera)
     }
@@ -151,22 +207,25 @@ export function createWorld(host: HTMLElement) {
 function buildOven(g:T.Group,color:number,tier:number) {
   const panel = [color,0xe6a387,0x70b69b,0x9c78be,0xc17fac,0x75668e][tier]
   const trim = [0xffecc9,0xffddb0,0xd8eee1,0xe8c5f3,0xffdc94,0xffd679][tier]
-  box(g,tier>=3?0x80606b:0x926852,0,.39,0,2.19,.78,1.28)
-  box(g,0xffd8a6,0,.82,0,2.34,.12,1.37)
-  box(g,panel,-.36,1.10,-.08,1.20,.52,.93)
+  curved(g,tier>=3?0x80606b:0x926852,0,.39,0,2.19,.78,1.28)
+  curved(g,0xffd8a6,0,.82,0,2.34,.12,1.37)
+  for(const x of [-.97,.97]) curved(g,trim,x,.20,-.641,.16,.28,.036)
+  curved(g,panel,-.36,1.10,-.08,1.20,.52,.93)
   box(g,trim,-.36,1.384,-.08,1.25,.089,.96)
   box(g,0x4a454b,-.39,1.09,.403,.70,.31,.026)
   box(g,0x705568,-.39,1.09,.418,.59,.22,.02)
   box(g,0xffdca4,-.38,1.226,.46,.39,.029,.048)
   cylinder(g,0xfae191,.119,1.09,.413,.062,.032,.062).rotation.x=Math.PI/2
   box(g,0x9d6450,.57,.913,.11,.64,.079,.52)
-  cylinder(g,0x614d52,.61,.981,.095,.247,.067,.235)
-  cylinder(g,0xffca79,.61,1.012,.095,.179,.019,.172)
+  cylinder(g,0x614d52,.61,.967,.095,.268,.067,.24)
+  cylinder(g,0xffca79,.61,1.006,.095,.203,.018,.189)
   box(g,0x775957,.858,1.003,.095,.32,.046,.09)
   for(let i=0;i<2;i++) cylinder(g,0xf9dfaa,.52+.29*i,.973,-.41,.108,.19,.107)
   box(g,trim,-.37,1.09,-.554,.97,.34,.044)
   box(g,0x554451,-.37,1.084,-.585,.75,.22,.022)
   box(g,0xffdca4,-.37,1.229,-.604,.39,.025,.054)
+  for(let i=0;i<5;i++) box(g,0x7d6571,-.77+i*.19,1.431,-.235,.097,.012,.048)
+  cylinder(g,0xf1ad64,.69,1.16,-.421,.09,.04,.09).rotation.x=Math.PI/2
   if(tier>=1) {
     for(let i=0;i<Math.min(4,tier+1);i++) cylinder(g,trim,-.73+i*.21,1.46,-.08,.052,.04,.052)
     for(const x of [-.92,.17]) box(g,trim,x,1.12,.387,.045,.30,.055)
@@ -188,15 +247,48 @@ function buildOven(g:T.Group,color:number,tier:number) {
 }
 
 function counter(g:T.Group, width:number, color:number) {
-  box(g,0x966049,0,.43,0,width-.13,.85,1.04)
+  curved(g,0x966049,0,.43,0,width-.13,.85,1.04)
   box(g,color,0,.45,.526,width-.22,.66,.041)
   for(let i=0;i<8;i++) box(g,0xffe2b5,((i+.5)/8-.5)*(width-.24),.447,.548,.019,.63,.008)
-  box(g,0xffd7a0,0,.869,.014,width,.13,1.22)
+  curved(g,0xffd7a0,0,.869,.014,width,.13,1.22)
   box(g,0xa66c51,0,.113,.552,width-.17,.13,.09)
-  box(g,0x7b605e,-width*.27,1.015,-.05,.61,.23,.49)
-  box(g,0x312f3f,-width*.27,1.142,.022,.49,.032,.32)
+  const x = -width*.27
+  curved(g,0x6a556f,x,.984,-.06,.61,.16,.44)
+  const monitor=group(g,x,1.103,.01)
+  monitor.rotation.x=-.26
+  curved(monitor,0x443b56,0,.08,0,.53,.26,.088)
+  curved(monitor,0x62887e,0,.08,-.052,.399,.155,.026)
+  const screen=new T.Mesh(new T.PlaneGeometry(.388,.144),new T.MeshBasicMaterial({color:0x9bd5bf}))
+  screen.position.set(0,.08,-.067)
+  screen.rotation.y=Math.PI
+  screen.visible=false
+  monitor.add(screen)
+  for(let i=0;i<3;i++) for(let j=0;j<2;j++) curved(g,0xf6daab,x+(i-1)*.092,1.075,.202+j*.068,.057,.024,.044)
+
+  const display=group(g,.52,.946,.12)
+  curved(display,0xa66e54,0,.021,0,1.02,.08,.54)
+  curved(display,0xffe2b5,0,.302,0,1.04,.063,.55)
+  for(const side of [-1,1]) {
+    for(const z of [-.24,.24]) curved(display,color,side*.48,.176,z,.052,.28,.052)
+    pane(display,side*.48,.166,0,.025,.225,.48)
+  }
+  pane(display,0,.168,.247,.925,.232,.021)
+  pane(display,0,.168,-.247,.925,.232,.021)
   for(let i=0;i<3;i++) {
-    const treat = donut(g,(i-1)*.31+width*.19,.98,.17,.101,[0xf480aa,0xf0bc64,0x99705e][i])
+    const treat = donut(display,(i-1)*.291,.07,.02,.086,[color,0xf0bc64,0x99705e][i])
     treat.rotation.x = -Math.PI/2
   }
+  const rail=group(g,.52,1.28,.13)
+  curved(rail,0xffd9a1,0,0,0,.56,.05,.065)
+  const trim=group(rail)
+  curved(trim,color,0,.03,0,.54,.04,.05)
+  batchRigid(trim)
+  const indicators=Array.from({length:5},(_,i)=>{
+    const indicator=new T.Mesh(new T.SphereGeometry(.023,8,6),new T.MeshBasicMaterial({color:0xffde86}))
+    indicator.position.set(-.18+i*.09,.065,-.029)
+    indicator.visible=false
+    rail.add(indicator)
+    return indicator
+  })
+  return {screen,trim,indicators}
 }

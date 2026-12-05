@@ -12,7 +12,8 @@ export const stations = [
   { title: 'Черника', subtitle: 'Черничная глазурь', color: 0xa999df, unlock: 255, orders: 52 },
 ] as const
 export type Station = 0 | 1 | 2
-export type Quantity = 1 | 10 | 'max'
+export const quantities = [1,5,10,25,'max'] as const
+export type Quantity = typeof quantities[number]
 export type TeamUpgrade = 'chefs' | 'cashiers' | 'traffic' | 'walking' | 'prep'
 export type IncomeEvent = [time: number, earned: number]
 export type OfflineNotice = { coins: number; seconds: number }

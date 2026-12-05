@@ -1,11 +1,12 @@
 import * as T from 'three'
-import { buyGlobal, buyStation, buyTeam, checkpoint, globalUpgrades, grantOffline, incomePerMinute, LEGACY_KEY, MAX_LEVEL, MILESTONES, nextRestaurant, portionOdds, PREVIOUS_KEY, preparationTime, quote, readProgress, restaurantProgress, restaurantTier, SAVE_KEY, staffForStation, stationIds, stations, stationStats, team, unitPrice, type Quantity, type Station, type TeamUpgrade } from './economy.ts'
+import { buyGlobal, buyStation, buyTeam, checkpoint, globalUpgrades, grantOffline, incomePerMinute, LEGACY_KEY, MAX_LEVEL, MILESTONES, nextRestaurant, portionOdds, PREVIOUS_KEY, preparationTime, quantities, quote, readProgress, restaurantProgress, restaurantTier, SAVE_KEY, staffForStation, stationIds, stations, stationStats, team, unitPrice, type Quantity, type Station, type TeamUpgrade } from './economy.ts'
 import { stationProjection } from './throughput.ts'
 import { createAudio } from './audio.ts'
 import { finaleMarkup, goal, money, offlineMarkup, perkMarkup, tierNames } from './progression.ts'
 import { icon } from './icons.ts'
 import { DECK_Y, LANE_X, OVEN_Z } from './routes.ts'
 import { createService } from './service.ts'
+import { recipes, type WorkPhase } from './production.ts'
 import { createWorld } from './world.ts'
 
 const get = (id:string) => document.getElementById(id)!
@@ -231,6 +232,8 @@ export function start() {
       button.disabled = !offer.affordable
       const forecast = get('forecast-'+id)
       if(forecast) forecast.textContent = forecastText(id,offer)
+      const details=get('station-comparison-'+id)
+      if(details) details.innerHTML=comparisonText(id,offer)
       const gate = document.getElementById('gate-'+id)
       if(gate) gate.textContent = unlockText(offer)
     }
@@ -253,7 +256,7 @@ export function start() {
   function forecastText(id:Station, offer:ReturnType<typeof quote>) {
     const current = stationProjection(progress,id)
     if(progress.levels[id]===MAX_LEVEL) return `Оценка: ${money(current)} монет/мин`
-    const target = offer.count>0?offer.target:Math.min(MAX_LEVEL,progress.levels[id]+1)
+    const target = offer.target
     return `Оценка: ${money(current)} → ${money(stationProjection(progress,id,target))} монет/мин`
   }
 
@@ -263,13 +266,48 @@ export function start() {
     return progress.orders<item.orders ? `${count} · ${progress.orders}/${item.orders} заказов` : count
   }
 
-  function statMarkup(id:Station,level:number) {
+  const states:Record<WorkPhase,string> = {
+    waiting:'Ожидание заказа',taking:'Приём заказа','to-oven':'К печи',cook:'Приготовление',carry:'Перенос',handoff:'Выдача',
+  }
+
+  function syncDiagnostics() {
+    if(!dialog.open || panel!=='stations') return
+    for(const id of stationIds) {
+      const row=document.getElementById('station-flow-'+id)
+      if(!row || !progress.levels[id]) continue
+      const status=service.status(id)
+      const busy=status.phase==='cook'?'Занята печь':status.phase==='carry'||status.phase==='to-oven'?'Занят проход':
+        status.phase==='taking'||status.phase==='handoff'?'Занята касса':status.crossing?'Освобождается выход':status.queue?'Очередь подходит':'Ожидание гостей'
+      row.textContent=`${states[status.phase]} · ${status.queue} в очереди · ${status.perMinute} заказов за 60 с · ${busy}`
+      if(status.recoveries) row.textContent += ` · восстановлений: ${status.recoveries}`
+    }
+  }
+
+  const statNumber = new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2})
+  function comparisonText(id:Station, offer:ReturnType<typeof quote>) {
+    const level=progress.levels[id]
+    const target=offer.target
+    const preview: ReturnType<typeof readProgress>={...progress,levels:[...progress.levels]}
+    preview.levels[id]=target
+    const pair = (current:string,after:string) => current===after?after:`${current} → ${after}`
+    const seconds = (state:typeof progress, value:number) =>
+      value ? statNumber.format(preparationTime(state,value,staffForStation(state,id,'chefs'),1)) : '—'
+    const price = (state:typeof progress, value:number) => value ? money(unitPrice(state,value)) : '—'
+    const current=stationProjection(progress,id)
+    const future=stationProjection(progress,id,target)
+    const gain=future-current
+    const payback=offer.count>0 && gain>0 ? `Окупаемость ≈ ${statNumber.format(offer.cost/gain)} мин` : ''
+    return `<span><b>${pair(level?String(level):'—',String(target))}</b> ур.</span>
+      <span>${coin}<b>${pair(price(progress,level),price(preview,target))}</b> за шт.</span>
+      <span><b>${pair(seconds(progress,level),seconds(preview,target))}</b> с / шт.</span>
+      ${payback ? `<span class="payback">${payback}</span>` : ''}`
+  }
+
+  function statMarkup(level:number) {
     const next = MILESTONES.find(milestone=>milestone>level)
     const odds = portionOdds(progress,level)
     const order = odds.three>0?'1–3':odds.two>0?'1–2':'1'
-    const cooking = preparationTime(progress,level,staffForStation(progress,id,'chefs'),1).toLocaleString('ru-RU',{maximumFractionDigits:2})
-    return `<div class="station-stats"><span>${coin}<b>${format(unitPrice(progress,level))}</b> за шт.</span><span>${icon('traffic')} <b>${cooking}</b> с</span><span><img src="/donut.svg" alt=""><b>${order}</b> порц.</span></div>
-      <div class="checkpoints" aria-label="Контрольные уровни станции ${stations[id].title}">${MILESTONES.map(m=>`<span class="${level>=m?'hit':''} ${next===m?'next':''}">${m}</span>`).join('')}</div>`
+    return `<div class="checkpoints" aria-label="Контрольные уровни станции">${MILESTONES.map(m=>`<span class="${level>=m?'hit':''} ${next===m?'next':''}">${m}</span>`).join('')}<span>${order} порц.</span></div>`
   }
 
   function renderPanel() {
@@ -279,17 +317,18 @@ export function start() {
     if (panel==='stations') {
       get('panel-title').textContent = 'Станции'
       get('panel-description').textContent = 'Оценка выручки до и после улучшения'
-      body.innerHTML = `<div class="quantity" aria-label="Количество уровней за покупку">${([[1,'×1'],[10,'×10'],['max','MAX']] as const).map(([value,label])=>`<button id="qty-${value}" data-qty="${value}" aria-pressed="${quantity===value}">${label}</button>`).join('')}</div>
+      body.innerHTML = `<div class="quantity" aria-label="Количество уровней за покупку">${quantities.map(value=>`<button id="qty-${value}" data-qty="${value}" aria-pressed="${quantity===value}">${value==='max'?'MAX':'×'+value}</button>`).join('')}</div>
         <div class="card-list">${stationIds.map(id=>{
           const level = progress.levels[id]
           const offer = quote(progress,id,quantity)
-          const stats = level>0 ? statMarkup(id,level) : `<div class="locked-copy" id="gate-${id}">${unlockText(offer)}</div>`
+          const stats = level>0 ? statMarkup(level) : `<div class="locked-copy" id="gate-${id}">${unlockText(offer)}</div>`
           const label = offerLabel(id,offer)
-          return `<article class="card station-card" data-flavor="${id}">
+          return `<article class="card station-card" data-flavor="${id}" data-recipe="${recipes[id].id}">
             <span class="food-icon"><img src="/donut.svg" alt=""></span>
-            <div class="card-main"><strong>${stations[id].title}</strong><small>${level>0?`Уровень <b id="level-${id}">${level}</b> / 100 · ${tierNames[stationStats(level).tier]}`:stations[id].subtitle}</small>${stats}<p id="forecast-${id}" class="forecast">${forecastText(id,offer)}</p></div>
+            <div class="card-main"><strong>${stations[id].title}</strong><small>${level>0?`Уровень <b id="level-${id}">${level}</b> / 100 · ${tierNames[stationStats(level).tier]}`:stations[id].subtitle}</small><small>${level>0?stations[id].subtitle:''}</small><div class="station-stats" id="station-comparison-${id}">${comparisonText(id,offer)}</div>${stats}<p id="forecast-${id}" class="forecast">${forecastText(id,offer)}</p><p id="station-flow-${id}" class="station-flow"></p></div>
             <button id="buy-${id}" data-buy="${id}" class="buy" ${offer.affordable?'':'disabled'}><span>${label}</span>${level===MAX_LEVEL?icon('check'):`<span>${coin}<b class="offer-cost">${buyLabel(id,offer)}</b></span>`}</button></article>`
         }).join('')}</div>`
+      syncDiagnostics()
     } else if (panel==='team') {
       get('panel-title').textContent = 'Команда'
       get('panel-description').textContent = 'Нанимайте сотрудников и приглашайте гостей'
@@ -363,7 +402,7 @@ export function start() {
     const button = (event.target as HTMLElement).closest('button')
     if(!button) return
     if(button.dataset.qty) {
-      quantity = button.dataset.qty==='max'?'max':Number(button.dataset.qty) as 1|10
+      quantity = quantities.find(value=>String(value)===button.dataset.qty) ?? 1
       update(true)
     }
     if(button.dataset.buy!==undefined) action(Number(button.dataset.buy) as Station)
@@ -390,7 +429,12 @@ export function start() {
         celebrateStage(oldStage)
       }
     }
-    if(button.id==='accept-offline' || button.id==='end-finale') dialog.close()
+    if(button.id==='accept-offline') {
+      progress.offlineNotice=null
+      save()
+      dialog.close()
+    }
+    if(button.id==='end-finale') dialog.close()
     if(button.id==='open-finale') showPanel('finale')
     if(button.id==='sound') {
       progress.sound=!progress.sound
@@ -409,7 +453,11 @@ export function start() {
     stageWidth = stage.clientWidth
     stageHeight = stage.clientHeight
     service.project()
-    for(const id of stationIds) project(pins[id],LANE_X[id],DECK_Y+.33,OVEN_Z-1.10)
+    for(const id of stationIds) {
+      project(pins[id],LANE_X[id],DECK_Y+.33,OVEN_Z-1.10)
+      const status=service.status(id)
+      world.setProduction(id,status.phase,status.progress,status.portionCount)
+    }
     world.render(time,motion)
   }
   let previous = performance.now()
@@ -442,6 +490,7 @@ export function start() {
     if(Math.floor(progress.active)!==lastHudAt) {
       lastHudAt=Math.floor(progress.active)
       refreshHud()
+      syncDiagnostics()
     }
     if(progress.active-lastSaveAt>=4) {
       lastSaveAt=progress.active
