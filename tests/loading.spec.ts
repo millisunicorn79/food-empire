@@ -32,7 +32,7 @@ for (const [mode, url] of Object.entries(targets)) {
           entryModule.test(path) ? 'bootstrap' : path.endsWith('/donut.svg') ? 'svg' : ''
         if (kind) assets[kind] = { status: response.status(), type: response.headers()['content-type'] ?? '' }
       })
-      await page.goto(url)
+      await page.goto(url, { waitUntil:'domcontentloaded' })
       const cold = await ready(page)
       await page.locator('.brand img').evaluate((node: HTMLImageElement) => node.decode())
       const logo = await page.locator('.brand img').boundingBox()
@@ -44,7 +44,7 @@ for (const [mode, url] of Object.entries(targets)) {
       expect(assets.main.type).toContain('javascript')
       expect(assets.css.type).toContain(mode==='preview' ? 'text/css' : 'javascript')
 
-      await page.reload()
+      await page.reload({ waitUntil:'domcontentloaded' })
       const reload = await ready(page)
       if (browserName === 'chromium') {
         const cdp = await context.newCDPSession(page)
@@ -59,7 +59,7 @@ for (const [mode, url] of Object.entries(targets)) {
         await page.route('**/*', route => route.continue({
           headers: { ...route.request().headers(), 'cache-control':'no-cache', pragma:'no-cache' },
         }))
-        await page.reload()
+        await page.reload({ waitUntil:'domcontentloaded' })
       }
       const bypassCache = await ready(page)
       const timings = { mode, browser: browserName, cold, reload, bypassCache }
@@ -109,6 +109,9 @@ for (const [mode, url] of Object.entries(targets)) {
     test('WebGL failure displays the cause without changing the saved game, then retry starts 3D', async ({ page }) => {
       await page.addInitScript(() => {
         const key = 'food-empire.v3'
+        document.addEventListener('food-empire:ready', () => {
+          document.documentElement.dataset.startingCoins = document.getElementById('coins')!.textContent!
+        }, { once:true })
         if (sessionStorage.getItem('fail-webgl')) return
         sessionStorage.setItem('fail-webgl','yes')
         localStorage.setItem(key, JSON.stringify({ coins:27,levels:[3,0,0],orders:0,sold:0 }))
@@ -126,7 +129,7 @@ for (const [mode, url] of Object.entries(targets)) {
       })
       await page.getByRole('button', { name:'Запустить снова' }).click()
       await ready(page)
-      await expect(page.locator('#coins')).toHaveText('27')
+      await expect(page.locator('html')).toHaveAttribute('data-starting-coins','27')
     })
   })
 }

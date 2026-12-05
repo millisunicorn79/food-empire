@@ -154,11 +154,13 @@ test('captures the v0.3 shoreline and income forecast',async({page},testInfo)=>{
   await page.screenshot({path:output?output+'/'+profile+'-upgrades.png':testInfo.outputPath('upgrades.png'),scale:'css',animations:'disabled'})
 })
 
-test('touch controls open panels and zoom in portrait and landscape', async ({page, hasTouch}) => {
-  test.skip(!hasTouch, 'Requires a touch device profile')
-  const portrait = page.viewportSize()!
-  for (const viewport of [portrait, {width:portrait.height, height:portrait.width}]) {
+for (const orientation of ['portrait', 'landscape']) {
+  test(`touch controls open panels and zoom in ${orientation}`, async ({page, hasTouch}) => {
+    test.skip(!hasTouch, 'Requires a touch device profile')
+    const portrait = page.viewportSize()!
+    const viewport = orientation==='portrait' ? portrait : {width:portrait.height, height:portrait.width}
     await page.setViewportSize(viewport)
+    await page.emulateMedia({reducedMotion:'reduce'})
     await page.goto('/')
     await expect(page.locator('html')).toHaveAttribute('data-boot','ready')
     const zoom = page.locator('#zoom')
@@ -173,5 +175,5 @@ test('touch controls open panels and zoom in portrait and landscape', async ({pa
       await expect(page.locator('#panel')).toBeHidden()
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width)
-  }
-})
+  })
+}
