@@ -166,20 +166,20 @@ test('frames the queue above equipment and captures the pier and income forecast
   await page.goto('/')
   await expect(page.locator('.meter:visible').first()).toBeVisible()
   await expect(page.locator('.brand span')).toHaveText('v0.4.2')
-  const guest = page.locator('.order[data-station="0"]:visible').first()
   const pin = page.locator('.station-pin[data-station="0"]')
-  const dock = page.locator('.dock')
   for (const zoomed of [false, true]) {
-    const guestBounds = (await guest.boundingBox())!
-    const dockBounds = (await dock.boundingBox())!
-    const viewport = page.viewportSize()!
-    for (const station of await page.locator('.station-pin').all()) {
-      const bounds = (await station.boundingBox())!
-      expect(guestBounds.y+guestBounds.height).toBeLessThan(bounds.y)
-      expect(bounds.x).toBeGreaterThanOrEqual(0)
-      expect(bounds.x+bounds.width).toBeLessThanOrEqual(viewport.width)
-      expect(bounds.y+bounds.height).toBeLessThan(dockBounds.y)
-    }
+    await expect.poll(() => page.evaluate(() => {
+      const guest = [...document.querySelectorAll<HTMLElement>('.order[data-station="0"]')]
+        .find(node=>!node.hidden)
+      const dock = document.querySelector('.dock')!
+      if(!guest) return false
+      const guestBottom = guest.getBoundingClientRect().bottom
+      const dockTop = dock.getBoundingClientRect().top
+      return [...document.querySelectorAll('.station-pin')].every(node=>{
+        const bounds = node.getBoundingClientRect()
+        return guestBottom<bounds.top && bounds.left>=0 && bounds.right<=innerWidth && bounds.bottom<dockTop
+      })
+    })).toBe(true)
     await page.locator('#zoom').click()
     await expect(page.locator('#zoom')).toHaveAttribute('aria-pressed',String(!zoomed))
   }
