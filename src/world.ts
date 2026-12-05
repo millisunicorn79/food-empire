@@ -1,8 +1,9 @@
 import * as T from 'three'
 import { StartupError } from './startup-error.ts'
-import { batchRigid, box, cylinder, donut, group, mesh, oval, sign, stone } from './models.ts'
+import { batchRigid, box, cylinder, donut, group, sign } from './models.ts'
 import { stations, stationIds, type Station } from './economy.ts'
 import { COUNTER_Z, DECK_Y, LANE_X, OVEN_Z } from './routes.ts'
+import { createPier } from './pier.ts'
 
 export function createWorld(host: HTMLElement) {
   let renderer:T.WebGLRenderer
@@ -41,14 +42,18 @@ export function createWorld(host: HTMLElement) {
     const { clientWidth:w,clientHeight:h } = host
     if (!w || !h) return
     const aspect = w/h
-    const portrait = aspect < .85
-    const target = new T.Vector3(0,0,portrait ? .35 : -.61)
-    const distance = 25
-    const ground = distance*Math.cos(T.MathUtils.degToRad(65))
-    const yaw = portrait ? .049 : .19
-    camera.position.copy(target).add(new T.Vector3(Math.sin(yaw)*ground,distance*Math.sin(T.MathUtils.degToRad(65)),Math.cos(yaw)*ground))
+    const portrait = aspect < 1
+    const target = new T.Vector3(0, .35, .76)
+    const pitch = T.MathUtils.degToRad(portrait ? 66 : 61)
+    const yaw = T.MathUtils.degToRad(portrait ? 2 : 8)
+    const ground = 25 * Math.cos(pitch)
+    camera.position.copy(target).add(new T.Vector3(
+      Math.sin(yaw) * ground,
+      25 * Math.sin(pitch),
+      -Math.cos(yaw) * ground,
+    ))
     camera.lookAt(target)
-    const width = (portrait ? Math.max(12.67,14.6*aspect) : Math.max(14.1,13.50*aspect))*(zoomed?.86:1)
+    const width = Math.max(11.9, 12.8 * aspect) * (zoomed ? .9 : 1)
     camera.left = -width/2
     camera.right = width/2
     camera.top = width/aspect/2
@@ -60,126 +65,7 @@ export function createWorld(host: HTMLElement) {
   new ResizeObserver(resize).observe(host)
   resize()
 
-  const water = new T.Mesh(new T.PlaneGeometry(200,40),new T.ShaderMaterial({
-    uniforms: { time: { value: 0 } },
-    vertexShader: `
-      varying vec2 world;
-      void main() {
-        vec4 p = modelMatrix * vec4(position,1.);
-        world = p.xz;
-        gl_Position = projectionMatrix * viewMatrix * p;
-      }`,
-    fragmentShader: `
-      varying vec2 world;
-      uniform float time;
-      void main() {
-        float shore = -6.9 + sin(world.x*.31)*.27;
-        float shallow = 1. - smoothstep(.1,5.1,abs(world.y-shore));
-        vec3 color = mix(vec3(.061,.32,.38),vec3(.27,.69,.65),shallow*.84);
-        vec2 p = world;
-        float ripples = sin(p.y*3.4 + sin(p.x*.9)*1.6 - time*1.25);
-        float glint = smoothstep(.946,1.,ripples) * smoothstep(.25,.91,sin(p.x*1.65 + p.y*.43 + time*.55));
-        float swell = sin(p.x*.7 + p.y*.8 + time*.4)*sin(p.y*1.1-time*.5);
-        float edge = smoothstep(.91,1.,sin(abs(p.y-shore)*7.2-time*1.6)) * shallow;
-        color += swell*.037 + glint*.092 + edge*.074;
-        gl_FragColor = vec4(color,1.);
-        #include <colorspace_fragment>
-      }`
-  }))
-  water.rotation.x = -Math.PI/2
-  water.position.set(0,-.48,-26)
-  water.renderOrder = 1
-  scene.add(water)
-
-  const landscape = group(scene)
-  // The beach continues past both sides of the camera.
-  const grass = new T.Shape()
-  grass.moveTo(-27.2,-21.48)
-  for(let i=0;i<34;i++) {
-    const x = (i-16.5)*1.6
-    const shore = -6.91+Math.sin(x*.31)*.27
-    box(landscape,0xebc697,x,-.32,(shore+21)/2,1.6,.27,21-shore)
-    grass.lineTo(x-.8,-shore-.48)
-    grass.lineTo(x+.8,-shore-.48)
-  }
-  grass.lineTo(27.2,-21.48)
-  grass.closePath()
-  mesh(landscape,new T.ShapeGeometry(grass),0x8dbd66,0,-.01,0,1,1,1).rotation.x = -Math.PI/2
-  box(landscape,0x966347,0,.045,4.35,11.68,.22,20.05)
-  const planks = [0xd8a879,0xdbad80,0xe2b486,0xe8b98a,0xd7a378]
-  for(let i=0;i<35;i++) {
-    const x = (i-17)*.329
-    box(landscape,planks[i%5],x,.146,4.34,.321,.047,20.05)
-    for (let j=0;j<4;j++) {
-      const z = -4.62+j*5.25+Math.sin(i*1.7+j)*1.23
-      box(landscape,0xb98562,x,.171,z,.315,.005,.021)
-    }
-  }
-  for(const x of [-5.81,5.81]) box(landscape,0xf5c996,x,.187,4.27,.13,.105,20.08)
-  const railZ = -5.83
-  box(landscape,0xaf7754,0,.54,railZ,11.67,.106,.10)
-  box(landscape,0xeebc86,0,.95,railZ,11.74,.11,.14)
-  for(let i=0;i<9;i++) {
-    const x = -5.72+i*1.43
-    box(landscape,0xaa7452,x,.58,railZ,.136,.99,.14)
-    box(landscape,0xffd5a2,x,1.08,railZ,.185,.092,.183)
-  }
-
-  let seed = 12
-  const random = () => {
-    seed = (Math.imul(seed,1664525) + 1013904223) >>> 0
-    return seed / 4294967296
-  }
-  const greens = [0x488957,0x66a35b,0x8dbf5e,0xb0cb63]
-  for (const [x,z,s] of [[-6.55,-4.75,.95],[6.75,-4.7,.98],[-8.3,-4.1,.78],[8.65,-4.45,1.05],[-7.25,2.1,1.14],[6.92,1.86,.97],[-8.84,5.7,1.03],[8.57,5.75,.91],[-6.72,7.05,.82],[6.97,7.4,1.02]]) {
-    const tree = group(landscape,x,-.01,z)
-    tree.scale.setScalar(s)
-    cylinder(tree,0x795742,0,.62,0,.123,1.25,.12).rotation.z = -.1
-    cylinder(tree,0x8c5f44,.17,.97,0,.076,.65,.07).rotation.z = -.47
-    stone(tree,greens[0],-.12,1.4,.02,.78,.71,.67)
-    stone(tree,greens[1],.26,1.65,.03,.71,.83,.69)
-    stone(tree,greens[2],-.29,2.03,-.05,.63,.74,.58)
-    stone(tree,greens[3],.07,2.42,-.13,.48,.56,.45)
-  }
-  for(let i=0;i<165;i++) {
-    const x = (random()<.5?-1:1)*(5.93+random()*5.4)
-    const z = -6.2+random()*16
-    const s = .08 + random()*.17
-    if (i%7===0) {
-      stone(landscape,0xd0c2aa,x,-.008,z,s*2.7,s,s*2)
-      continue
-    }
-    for (let j=0;j<3;j++) cylinder(landscape,greens[(i+j)%4],x+j*.061,s*.4,z,.026,s*1.48,.023).rotation.z = (j-1)*.49
-    if (i%3===0) oval(landscape,i%2 ? 0xf6d071 : 0xf4a0a9,x+.06,.05+s,z,.082,.038,.071)
-  }
-  for (const [x,z] of [[-6.8,-1.62],[6.9,-1.22],[-7.5,4.3],[7.35,4.7]]) {
-    const picnic = group(landscape,x,0,z)
-    cylinder(picnic,0x8d664c,0,.29,0,.093,.54,.093)
-    cylinder(picnic,0xf8d2a0,0,.54,0,.47,.09,.47)
-    for(const dx of [-.67,.67]) {
-      cylinder(picnic,0xb67a50,dx,.155,0,.084,.31,.084)
-      cylinder(picnic,0xeda08d,dx,.316,0,.23,.084,.22)
-    }
-    cylinder(picnic,0xf6e1bb,.13,.66,.095,.075,.16,.075)
-    cylinder(picnic,0xd88586,.13,.746,.095,.082,.025,.082)
-    cylinder(picnic,0xe8b68c,0,1.13,0,.035,1.3,.035)
-    for(let i=0;i<10;i++) {
-      const angle = Math.PI*i/5
-      const color = i%2===0?0xf08ca7:0xffe9be
-      mesh(picnic,new T.ConeGeometry(.72,.27,3,1,true,angle,Math.PI/5),color,0,1.76,0,1,1,1)
-      const mid = angle+Math.PI/10
-      const edge = oval(picnic,color,Math.sin(mid)*.69,1.615,Math.cos(mid)*.69,.211,.065,.066)
-      edge.rotation.y = mid
-    }
-    oval(picnic,0xf5c78f,0,1.914,0,.08,.063,.078)
-  }
-  const buoy = group(scene,4,-.4,-8.25)
-  cylinder(buoy,0xf6d298,0,.22,0,.26,.45,.26)
-  cylinder(buoy,0xd75a64,0,.23,0,.265,.14,.265)
-  cylinder(buoy,0xffeee0,0,.48,0,.115,.12,.115)
-  const buoy2 = group(scene,-3,-.4,-9.6)
-  cylinder(buoy2,0xf6d298,0,.25,0,.27,.5,.27)
-  cylinder(buoy2,0xd75a64,0,.23,0,.277,.15,.277)
+  const animatePier = createPier(scene)
 
   const equipment = stationIds.map(i => {
     const x = LANE_X[i]
@@ -188,6 +74,7 @@ export function createWorld(host: HTMLElement) {
     const stand = group(fixtures,0,0,COUNTER_Z)
     counter(stand,2.4,color)
     sign(stand,i===0?'ВЫДАЧА':stations[i].title.toUpperCase(),0,.5,.55,1.4,.34)
+    sign(stand,'ВЫДАЧА',0,.52,-.53,1.35,.32).rotation.y = Math.PI
     const oven = group(fixtures,0,0,OVEN_Z)
     const variants = new Map<number,T.Group>()
     const standard = group(oven)
@@ -211,63 +98,6 @@ export function createWorld(host: HTMLElement) {
     batchRigid(stand,true)
     return { fixtures, pad, oven, variants, tier:0, time:-1, flash:-1 }
   })
-  // The kiosk roof sits on the shore side, away from the cooks' walking lanes.
-  const kiosk = group(landscape,0,DECK_Y,-5.43)
-  for(const x of [-1.43,1.43]) box(kiosk,0xf9dca8,x,1.03,-.18,.13,2.12,.13)
-  const profile = [[-.54,2.18],[-.28,2.44],[0,2.48],[.24,2.33],[.48,2.13]]
-  for(let i=0;i<11;i++) {
-    const x = (i-5)*.277, color = i%2 ? 0xfff1d6 : 0xea80a4
-    for(let j=0;j<profile.length-1;j++) {
-      const [a,y] = profile[j], [b,h] = profile[j+1]
-      box(kiosk,color,x,(y+h)/2,(a+b)/2,.278,.047,Math.hypot(b-a,h-y)+.025).rotation.x=Math.atan2(y-h,b-a)
-    }
-    oval(kiosk,color,x,2.06,.48,.14,.078,.035)
-  }
-  const title = sign(kiosk,'ПОНЧИКИ',0,2.55,.29,1.78,.43)
-  title.rotation.x = -.52
-  const emblem = donut(kiosk,0,2.98,-.24,.232)
-  emblem.rotation.x = -.60
-  for(const x of [-4.62,4.54]) {
-    const planter = group(landscape,x,DECK_Y,-5.31)
-    box(planter,0x98674d,0,.15,0,1.16,.30,.56)
-    for(let i=0;i<7;i++) {
-      const dx = (i-3)*.153
-      stone(planter,greens[i%3],dx,.38,(i%2-.5)*.15,.18,.23,.18)
-      oval(planter,i%2===0?0xf69fb5:0xffda73,dx,.52,(i%2-.5)*.12,.094,.049,.084)
-    }
-  }
-  for(const x of [-5.58,5.58]) for(const z of [-2.4,4.94]) {
-    const lamp = group(landscape,x,DECK_Y,z)
-    cylinder(lamp,0x536d61,0,.75,0,.047,1.5,.047)
-    cylinder(lamp,0x33594f,0,.037,0,.13,.074,.13)
-    box(lamp,0x416357,0,1.53,0,.23,.072,.23)
-    box(lamp,0xffe5a0,0,1.65,0,.167,.18,.167)
-    box(lamp,0x436a5e,0,1.76,0,.24,.057,.24)
-  }
-  for(const [x,z] of [[-1.94,3.8],[1.94,4.78],[-4.92,6.12],[4.99,7.43],[-5.46,.86],[5.48,1.12]]) {
-    const pot = group(landscape,x,DECK_Y,z)
-    cylinder(pot,0xba7555,0,.124,0,.226,.25,.226)
-    cylinder(pot,0xe39367,0,.263,0,.264,.063,.264)
-    cylinder(pot,0x785841,0,.302,0,.223,.035,.223)
-    for(let i=0;i<5;i++) {
-      const angle = i*2.39
-      const dx = Math.cos(angle)*.13, dz = Math.sin(angle)*.13
-      stone(pot,greens[i%3],dx,.435,dz,.146,.204,.126)
-      oval(pot,i%2?0xef8ca7:0xffd77d,dx,.58+(i%3)*.035,dz,.066,.047,.061)
-    }
-  }
-  for(const [x,z] of [[-2.8,-4.76],[2.8,-4.76]]) {
-    const shelf = group(landscape,x,DECK_Y,z)
-    box(shelf,0xa47656,0,.36,0,1.11,.72,.54)
-    box(shelf,0xf6ca94,0,.75,0,1.22,.11,.63)
-    for(let i=0;i<3;i++) {
-      const color = [0xffe6bc,0xe68daa,0xa49bd6][i]
-      cylinder(shelf,color,(i-1)*.31,.92,0,.11,.24,.11)
-      cylinder(shelf,0xf8dba0,(i-1)*.31,1.05,0,.13,.057,.13)
-    }
-  }
-  batchRigid(landscape,true)
-
   let previousRender = -1
   return {
     scene,camera,canvas:renderer.domElement,
@@ -305,10 +135,7 @@ export function createWorld(host: HTMLElement) {
       if (!dirty && previousRender===time) return
       dirty = false
       previousRender = time
-      water.material.uniforms.time.value = time*motion
-      buoy.position.y = -.41 + Math.sin(time*1.5)*.09*motion
-      buoy.rotation.z = Math.sin(time*1.3)*.14*motion
-      buoy2.position.y = -.41 + Math.sin(time*1.3+1)*.08*motion
+      animatePier(time, motion)
       for(const item of equipment) {
         const fade = item.time<0 ? 1 : Math.min(1,(time-item.time)/.52)
         const bounce = fade + Math.sin(fade*Math.PI)*.28
@@ -337,6 +164,9 @@ function buildOven(g:T.Group,color:number,tier:number) {
   cylinder(g,0xffca79,.61,1.012,.095,.179,.019,.172)
   box(g,0x775957,.858,1.003,.095,.32,.046,.09)
   for(let i=0;i<2;i++) cylinder(g,0xf9dfaa,.52+.29*i,.973,-.41,.108,.19,.107)
+  box(g,trim,-.37,1.09,-.554,.97,.34,.044)
+  box(g,0x554451,-.37,1.084,-.585,.75,.22,.022)
+  box(g,0xffdca4,-.37,1.229,-.604,.39,.025,.054)
   if(tier>=1) {
     for(let i=0;i<Math.min(4,tier+1);i++) cylinder(g,trim,-.73+i*.21,1.46,-.08,.052,.04,.052)
     for(const x of [-.92,.17]) box(g,trim,x,1.12,.387,.045,.30,.055)

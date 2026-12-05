@@ -143,11 +143,30 @@ test('the last perk completes the venue and exposes the next restaurant handoff'
   expect(await data(page)).toMatchObject({global:30,finaleSeen:true})
 })
 
-test('captures the v0.3 shoreline and income forecast',async({page},testInfo)=>{
+test('frames the queue above equipment and captures the pier and income forecast',async({page},testInfo)=>{
   await seed(page,key3,{...base(540,[28,13,0]),global:6,chefs:1,cashiers:1,orders:28,sold:53,active:60,income:[[26,72],[55,124]]})
   await page.addInitScript(()=>{ Math.random=()=>.24 })
   await page.goto('/')
   await expect(page.locator('.meter:visible').first()).toBeVisible()
+  await expect(page.locator('.brand span')).toHaveText('v0.4.1')
+  const guest = page.locator('.order[data-station="0"]:visible').first()
+  const pin = page.locator('.station-pin[data-station="0"]')
+  const dock = page.locator('.dock')
+  for (const zoomed of [false, true]) {
+    const guestBounds = (await guest.boundingBox())!
+    const dockBounds = (await dock.boundingBox())!
+    const viewport = page.viewportSize()!
+    for (const station of await page.locator('.station-pin').all()) {
+      const bounds = (await station.boundingBox())!
+      expect(guestBounds.y+guestBounds.height).toBeLessThan(bounds.y)
+      expect(bounds.x).toBeGreaterThanOrEqual(0)
+      expect(bounds.x+bounds.width).toBeLessThanOrEqual(viewport.width)
+      expect(bounds.y+bounds.height).toBeLessThan(dockBounds.y)
+    }
+    await page.locator('#zoom').click()
+    await expect(page.locator('#zoom')).toHaveAttribute('aria-pressed',String(!zoomed))
+  }
+  await expect(pin).toBeInViewport()
   const profile=testInfo.project.name.split(' ')[0].toLowerCase()
   const output=process.env.FOOD_EMPIRE_CAPTURE
   await page.screenshot({path:output?output+'/'+profile+'-game.png':testInfo.outputPath('game.png'),scale:'css'})

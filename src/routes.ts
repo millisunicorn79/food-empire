@@ -1,5 +1,5 @@
 export type Point = { x: number; z: number }
-export const LANE_X = [0, -3.55, 3.55] as const
+export const LANE_X = [0, -3.14, 3.14] as const
 export const DECK_Y = .17
 export const COUNTER_Z = .05
 export const OVEN_Z = -3.32

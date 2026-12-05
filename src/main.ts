@@ -409,7 +409,7 @@ export function start() {
     stageWidth = stage.clientWidth
     stageHeight = stage.clientHeight
     service.project()
-    for(const id of stationIds) project(pins[id],LANE_X[id]+.90,DECK_Y+.37,OVEN_Z+.57)
+    for(const id of stationIds) project(pins[id],LANE_X[id],DECK_Y+.33,OVEN_Z-1.10)
     world.render(time,motion)
   }
   let previous = performance.now()
