@@ -142,6 +142,7 @@ test('returning offline credits one capped payout and preserves it on reload',as
   expect(await data(page)).toMatchObject({coins:14450,offline:14400,orders:5})
   await page.locator('#accept-offline').click()
   await expect(page.locator('#panel')).toBeHidden()
+  await expect.poll(async()=> (await data(page)).offlineNotice).toBeNull()
   await page.reload()
   await expect(page.locator('html')).toHaveAttribute('data-boot','ready')
   await expect(page.locator('#panel')).toBeHidden()
