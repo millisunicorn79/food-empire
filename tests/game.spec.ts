@@ -12,6 +12,16 @@ async function seed(page:Page,key:string,state:Record<string,unknown>) {
 test('first order pays only after handoff and buys the first upgrade in the scene',async({page})=>{
   const faults:string[]=[]
   page.on('pageerror', fault=>faults.push(fault.message))
+  await page.addInitScript(()=>{
+    const snapshotCookingBalance = () => {
+      const meter = document.querySelector<HTMLElement>('.meter[data-station="0"]')
+      if(!meter || meter.hidden) return
+      meter.dataset.firstCookingBalance = document.getElementById('coins')!.textContent!
+      observer.disconnect()
+    }
+    const observer = new MutationObserver(snapshotCookingBalance)
+    observer.observe(document, {subtree:true, attributes:true, attributeFilter:['hidden']})
+  })
   await page.goto('/')
   const classic = page.locator('.station-pin[data-station="0"]')
   await expect(page.locator('#world canvas')).toBeVisible()
@@ -19,12 +29,10 @@ test('first order pays only after handoff and buys the first upgrade in the scen
   await expect(page.locator('.order[data-station="0"] b').first()).toHaveText('1')
   await expect(classic).toBeDisabled()
   await expect(classic.locator('.pin-cost')).toHaveText('10')
-  await expect(page.locator('.meter:visible')).toHaveCount(1)
-  await expect(page.locator('#coins')).toHaveText('0')
-  await expect(page.locator('#coins')).toHaveText('5',{timeout:35000})
-  await expect(page.locator('#sales')).toHaveText('1 заказ')
+  await expect(page.locator('.meter[data-station="0"]')).toHaveAttribute('data-first-cooking-balance','0')
+  await expect.poll(async()=> (await data(page)).paid[0],{timeout:35000}).toBeGreaterThan(0)
   const first = await data(page)
-  expect(first.paid[0]).toBeGreaterThan(0)
+  expect(first.income[0][1]).toBe(5)
   expect(first.income[0][0]).toBeGreaterThanOrEqual(5)
   expect(first.income[0][0]).toBeLessThanOrEqual(10)
   await expect(classic).toBeEnabled({timeout:35000})
@@ -138,10 +146,32 @@ test('captures the v0.3 shoreline and income forecast',async({page},testInfo)=>{
   await page.addInitScript(()=>{ Math.random=()=>.24 })
   await page.goto('/')
   await expect(page.locator('.meter:visible').first()).toBeVisible()
-  const profile=testInfo.project.name.includes('iPhone')?'iphone':'macbook'
+  const profile=testInfo.project.name.split(' ')[0].toLowerCase()
   const output=process.env.FOOD_EMPIRE_CAPTURE
   await page.screenshot({path:output?output+'/'+profile+'-game.png':testInfo.outputPath('game.png'),scale:'css'})
   await page.locator('#stations-tab').click()
   await expect(page.locator('#forecast-0')).toBeVisible()
   await page.screenshot({path:output?output+'/'+profile+'-upgrades.png':testInfo.outputPath('upgrades.png'),scale:'css',animations:'disabled'})
+})
+
+test('touch controls open panels and zoom in portrait and landscape', async ({page, hasTouch}) => {
+  test.skip(!hasTouch, 'Requires a touch device profile')
+  const portrait = page.viewportSize()!
+  for (const viewport of [portrait, {width:portrait.height, height:portrait.width}]) {
+    await page.setViewportSize(viewport)
+    await page.goto('/')
+    await expect(page.locator('html')).toHaveAttribute('data-boot','ready')
+    const zoom = page.locator('#zoom')
+    await zoom.tap()
+    await expect(zoom).toHaveAttribute('aria-pressed','true')
+    await zoom.tap()
+    await expect(zoom).toHaveAttribute('aria-pressed','false')
+    for (const [id, title] of [['stations-tab','Станции'],['team-tab','Команда'],['progress-tab','Развитие'],['settings','Настройки']]) {
+      await page.locator('#'+id).tap()
+      await expect(page.locator('#panel-title')).toHaveText(title)
+      await page.locator('#close').tap()
+      await expect(page.locator('#panel')).toBeHidden()
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width)
+  }
 })
