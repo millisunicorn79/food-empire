@@ -113,6 +113,7 @@ test('fully staffed physical lanes hand off repeated multi-portion orders withou
 })
 
 test('returning offline credits one capped payout and preserves it on reload',async({page})=>{
+  await page.clock.setFixedTime(new Date('2026-01-01T00:00:00Z'))
   await page.addInitScript(key=>{
     if(localStorage.getItem(key)===null) {
       localStorage.setItem(key,JSON.stringify({coins:50,sold:5,orders:5,levels:[1,0,0],active:60,
