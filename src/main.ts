@@ -430,8 +430,12 @@ export function start() {
       const status=service.status(id)
       const busy=status.phase==='cook'?'Занята печь':status.phase==='carry'||status.phase==='to-oven'?'Занят проход':
         status.phase==='taking'||status.phase==='handoff'?'Занята касса':status.crossing?'Освобождается выход':status.queue?'Очередь подходит':'Ожидание гостей'
-      row.textContent=`${states[status.phase]} · ${status.queue} в очереди · ${status.perMinute} заказов за 60 с · ${busy}`
-      if(status.recoveries) row.textContent += ` · восстановлений: ${status.recoveries}`
+      const recovery=status.recoveries?` · восстановлений: ${status.recoveries}`:''
+      const line=`${states[status.phase]} · ${status.queue} в очереди · ${status.perMinute} заказов за 60 с · ${busy}${recovery}`
+      if(row.textContent!==line) {
+        row.textContent=line
+        row.title=line
+      }
     }
   }
 

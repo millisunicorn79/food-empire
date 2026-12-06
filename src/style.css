@@ -216,7 +216,7 @@ progress::-moz-progress-bar { background: #569e71; border-radius: 999px }
 }
 
 
-.station-flow { margin: 4px 0 0; color: var(--muted); font-size: 10px; line-height: 1.25 }
+.station-flow { margin: 4px 0 0; color: var(--muted); font-size: 10px; line-height: 1.25; block-size: 2.5em; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2 }
 .station-flow:empty { display: none }
 .station-stats .payback { color: #3b7059; white-space: normal }
 .meter::before { content: attr(data-operation); position: absolute; bottom: calc(100% + 3px); left: 50%; translate: -50% 0; background: #fff6dd; color: #513947; border-radius: 6px; padding: 2px 5px; font-size: 10px; font-weight: 850; white-space: nowrap }
