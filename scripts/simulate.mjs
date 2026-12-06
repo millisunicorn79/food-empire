@@ -11,7 +11,7 @@ function rng(seed) {
 }
 
 export function simulate(seed = 7) {
-  const state = readProgress(null)
+  const state = readProgress('{"levels":[1,0,0]}')
   const random = rng(seed)
   const lanes = stationIds.map(() => ({ticket:null,ends:0,nextGuest:0,waiting:0,ready:0}))
   const events = {}

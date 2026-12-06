@@ -22,12 +22,13 @@ test('first order pays only after handoff and buys the first upgrade in the scen
     const observer = new MutationObserver(snapshotCookingBalance)
     observer.observe(document, {subtree:true, attributes:true, attributeFilter:['hidden']})
   })
+  await seed(page,key3,base(0))
   await page.goto('/')
   const classic = page.locator('.station-pin[data-station="0"]')
   await expect(page.locator('#world canvas')).toBeVisible()
   await expect(page.locator('#coins')).toHaveText('0')
   await expect(page.locator('.order[data-station="0"] b').first()).toHaveText('1')
-  await expect(classic).toBeDisabled()
+  await expect(classic).toBeEnabled()
   await expect(classic.locator('.pin-cost')).toHaveText('10')
   await expect(page.locator('.meter[data-station="0"]')).toHaveAttribute('data-first-cooking-balance','0')
   await expect.poll(async()=> (await data(page)).paid[0],{timeout:35000}).toBeGreaterThan(0)
@@ -35,10 +36,11 @@ test('first order pays only after handoff and buys the first upgrade in the scen
   expect(first.income[0][1]).toBe(5)
   expect(first.income[0][0]).toBeGreaterThanOrEqual(5)
   expect(first.income[0][0]).toBeLessThanOrEqual(10)
-  await expect(classic).toBeEnabled({timeout:35000})
+  await expect.poll(async()=> (await data(page)).coins,{timeout:35000}).toBeGreaterThanOrEqual(10)
   expect((await data(page)).income[1][0]).toBeGreaterThanOrEqual(15)
   expect((await data(page)).income[1][0]).toBeLessThanOrEqual(30)
   await classic.click()
+  await page.locator('[data-local-buy]').click()
   await page.locator('#stations-tab').click()
   await expect(page.locator('#level-0')).toHaveText('2')
   await expect(page.locator('#forecast-0')).toContainText('→')
@@ -83,9 +85,15 @@ test('service counters unlock in sequence, bulk upgrades work, and global bonuse
 test('migrates the v0.2 save and persists staff and equipment upgrades',async({page})=>{
   const old = {coins:5000,sold:66,orders:42,levels:[23,17,9],chefs:1,cashiers:2,traffic:1}
   await seed(page,key2,old)
+  await page.addInitScript(key=>{
+    document.addEventListener('food-empire:ready',()=>{
+      document.documentElement.dataset.migrated=localStorage.getItem(key) ?? ''
+    },{once:true})
+  },key3)
   await page.goto('/')
-  await expect(page.locator('#coins')).toHaveText('5\u00a0000')
-  const migrated=await data(page)
+  await expect(page.locator('html')).toHaveAttribute('data-boot','ready')
+  const migrated=JSON.parse((await page.locator('html').getAttribute('data-migrated')) ?? '{}')
+  expect(migrated.coins).toBe(old.coins)
   expect(migrated.levels).toEqual(old.levels)
   expect(migrated.sold).toBe(old.sold)
   expect(migrated.cashiers).toBe(old.cashiers)
@@ -175,7 +183,7 @@ test('frames the queue above equipment and captures the pier and income forecast
   await page.addInitScript(()=>{ Math.random=()=>.24 })
   await page.goto('/')
   await expect(page.locator('.meter:visible').first()).toBeVisible()
-  await expect(page.locator('.brand span')).toHaveText('v0.4.3')
+  await expect(page.locator('.brand span')).toHaveText('v0.4.3+progression')
   const pin = page.locator('.station-pin[data-station="0"]')
   for (const zoomed of [false, true]) {
     await expect.poll(() => page.evaluate(() => {

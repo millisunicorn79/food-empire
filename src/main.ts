@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { buyGlobal, buyStation, buyTeam, checkpoint, globalUpgrades, grantOffline, incomePerMinute, LEGACY_KEY, MAX_LEVEL, MILESTONES, nextRestaurant, portionOdds, PREVIOUS_KEY, preparationTime, quantities, quote, readProgress, restaurantProgress, restaurantTier, SAVE_KEY, staffForStation, stationIds, stations, stationStats, team, unitPrice, type Quantity, type Station, type TeamUpgrade } from './economy.ts'
+import { buyGlobal, buyOwner, buyStation, buyTeam, checkpoint, claimRestaurantReward, globalOffer, grantOffline, incomePerMinute, LEGACY_KEY, MAX_LEVEL, MILESTONES, nextRestaurant, ownerOffer, ownerUpgrades, portionOdds, PREVIOUS_KEY, preparationTime, quantities, quote, readProgress, restaurantProgress, restaurantTier, SAVE_KEY, staffForStation, stationIds, stations, stationStats, team, teamOffer, unitPrice, type OwnerUpgrade, type Quantity, type Station, type TeamUpgrade } from './economy.ts'
 import { stationProjection } from './throughput.ts'
 import { createAudio } from './audio.ts'
 import { finaleMarkup, goal, money, offlineMarkup, perkMarkup, tierNames } from './progression.ts'
@@ -26,12 +26,29 @@ let messageTimer = 0
 function load(key:string) {
   try { return localStorage.getItem(key) } catch { return null }
 }
-const progress = readProgress(load(SAVE_KEY),load(PREVIOUS_KEY),load(LEGACY_KEY))
+let lastSaved=load(SAVE_KEY)
+let stale=false
+const progress = readProgress(lastSaved,load(PREVIOUS_KEY),load(LEGACY_KEY))
 const audio = createAudio(()=>progress.sound)
+function slotIsCurrent() {
+  if(!stale && load(SAVE_KEY)===lastSaved) return true
+  if(!stale) {
+    stale=true
+    const button=document.createElement('button')
+    button.className='save-conflict buy'
+    button.textContent='Сохранение обновлено в другой вкладке · Перезагрузить'
+    button.addEventListener('click',()=>location.reload())
+    document.body.append(button)
+  }
+  return false
+}
 function save(updateClock = true) {
+  if(!slotIsCurrent()) return false
   if(updateClock) checkpoint(progress,Date.now())
   try {
-    localStorage.setItem(SAVE_KEY,JSON.stringify(progress))
+    const next=JSON.stringify(progress)
+    localStorage.setItem(SAVE_KEY,next)
+    lastSaved=next
     return true
   } catch { return false }
 }
@@ -53,6 +70,64 @@ export function start() {
   let stageWidth = stage.clientWidth, stageHeight = stage.clientHeight
   const body = get('panel-body')
   const pins:HTMLButtonElement[] = []
+  const unpacking=new Map<Station,{start:number; particles:boolean}>()
+  let selected:Station|null=null
+  const stationCard=document.createElement('section')
+  stationCard.className='station-popover'
+  stationCard.setAttribute('aria-label','Улучшение станции')
+  stationCard.hidden=true
+  markers.append(stationCard)
+
+  function closeStation(focus=false) {
+    if(selected===null) return
+    const pin=pins[selected]
+    pin.setAttribute('aria-expanded','false')
+    selected=null
+    stationCard.hidden=true
+    if(focus) pin.focus()
+  }
+  function renderStation() {
+    if(selected===null) return
+    const id=selected
+    const level=progress.levels[id]
+    const offer=quote(progress,id,quantity)
+    const active=document.activeElement as HTMLElement|null
+    const focusTarget=stationCard.contains(active)?active?.dataset.focus:undefined
+    stationCard.innerHTML=`<header><span class="food-icon"><img src="/donut.svg" alt=""></span><div><strong>${stations[id].title}</strong><small>${stations[id].subtitle}</small></div>
+      <span class="station-ring" style="--level:${level}%" aria-label="Уровень ${level} из 100">${level}</span>
+      <button type="button" class="icon-button" data-focus="close" aria-label="Закрыть карточку">${icon('close')}</button></header>
+      <div class="station-stats">${comparisonText(id,offer)}</div>
+      <p class="forecast">${forecastText(id,offer)}</p>
+      <div class="quantity" aria-label="Количество уровней">${quantities.map(value=>`<button type="button" data-local-qty="${value}" data-focus="qty-${value}" aria-pressed="${quantity===value}">${value==='max'?'MAX':'×'+value}</button>`).join('')}</div>
+      <button class="buy wide-buy" type="button" data-local-buy data-focus="buy" ${offer.affordable?'':'disabled'}>${offerLabel(id,offer)} · ${coin}${buyLabel(id,offer)}</button>`
+    if(focusTarget) stationCard.querySelector<HTMLButtonElement>(`[data-focus="${focusTarget}"]`)?.focus({preventScroll:true})
+  }
+  function showStation(id:Station) {
+    if(selected===id) { closeStation(true); return }
+    closeStation()
+    selected=id
+    pins[id].setAttribute('aria-expanded','true')
+    stationCard.hidden=false
+    renderStation()
+    positionStation()
+  }
+  stationCard.addEventListener('click',event=>{
+    const button=(event.target as HTMLElement).closest('button')
+    if(!button || selected===null || !slotIsCurrent()) return
+    if(button.dataset.focus==='close') closeStation(true)
+    if(button.dataset.localQty) {
+      quantity=quantities.find(value=>String(value)===button.dataset.localQty) ?? 1
+      update(true)
+    }
+    if(button.hasAttribute('data-local-buy')) action(selected)
+  })
+  document.addEventListener('keydown',event=>{ if(event.key==='Escape') closeStation(true) })
+  document.addEventListener('click',event=>{
+    if(!event.composedPath().includes(stationCard) && !pins.some(pin=>event.composedPath().includes(pin))) closeStation()
+  })
+  window.addEventListener('storage',event=>{
+    if((event.key===SAVE_KEY || event.key===null) && !slotIsCurrent()) closeStation()
+  })
   const teamKeys = Object.keys(team) as TeamUpgrade[]
 
   function screen(x:number,y:number,z:number) {
@@ -62,6 +137,14 @@ export function start() {
   function project(el:HTMLElement,x:number,y:number,z:number) {
     const point = screen(x,y,z)
     el.style.transform = `translate3d(${point.x.toFixed(1)}px,${point.y.toFixed(1)}px,0) translate(-50%,-100%)`
+  }
+  function positionStation() {
+    if(selected===null) return
+    const pin=pins[selected].getBoundingClientRect()
+    const width=stationCard.offsetWidth, height=stationCard.offsetHeight
+    const left=Math.max(8,Math.min(innerWidth-width-8,pin.left+pin.width/2-width/2))
+    const top=Math.max(8,pin.top-height-8)
+    stationCard.style.transform=`translate3d(${left}px,${top}px,0)`
   }
   function flashBalance() {
     balance.classList.remove('pulse')
@@ -120,6 +203,7 @@ export function start() {
     completed(reward,x,z) {
       save()
       update()
+      finishIfReady()
       flyCoins(reward.amount,x,z,reward.tip,reward.perfect)
     },
   },motion)
@@ -127,7 +211,9 @@ export function start() {
   function finishIfReady() {
     if(!nextRestaurant(progress) || progress.finaleSeen || progress.offlineNotice) return
     progress.finaleSeen=true
+    claimRestaurantReward(progress)
     save()
+    update()
     showPanel('finale')
     void audio.chime('finish')
   }
@@ -142,6 +228,7 @@ export function start() {
   }
 
   const action = (id:Station) => {
+    if(!slotIsCurrent() || unpacking.has(id)) return
     const opening = progress.levels[id]===0
     const oldTier = stationStats(progress.levels[id]).tier
     const oldStage = restaurantTier(progress)
@@ -149,14 +236,15 @@ export function start() {
     if(!purchased) return
     if(opening) {
       world.setStation(id,true,time)
-      service.open(id,true)
+      unpacking.set(id,{start:time,particles:false})
     }
     const tier = stationStats(purchased.target).tier
     world.setTier(id,tier,time)
     save()
     update(true)
-    burst(id)
-    notify(opening ? `Открыта станция «${stations[id].title}»` :
+    if(!opening) burst(id)
+    if(!opening && oldTier<tier) service.setStaff(true)
+    notify(opening ? `Распаковываем «${stations[id].title}»` :
       tier>oldTier ? `${tierNames[tier]} печь · уровень ${purchased.target}` : `${stations[id].title} · уровень ${purchased.target}`)
     if(tier>oldTier || opening) void audio.chime('tier')
     celebrateStage(oldStage)
@@ -171,7 +259,8 @@ export function start() {
     button.dataset.station = String(id)
     button.dataset.flavor = String(id)
     button.innerHTML = `<span class="pin-icon"></span><span class="pin-name">${stations[id].title}</span><span class="pin-cost"></span>`
-    button.addEventListener('click',()=>action(id))
+    button.setAttribute('aria-expanded','false')
+    button.addEventListener('click',()=>{ if(progress.levels[id]) showStation(id); else action(id) })
     markers.append(button)
     pins.push(button)
   }
@@ -201,7 +290,7 @@ export function start() {
       const level = progress.levels[id]
       const offer = quote(progress,id,quantity)
       const button = pins[id]
-      button.disabled = !offer.affordable
+      button.disabled = unpacking.has(id) || (!level && !offer.affordable)
       const glyph = level===0?'lock':level===MAX_LEVEL?'check':'up'
       button.querySelector('.pin-icon')!.innerHTML = icon(glyph)
       const shownCost = offer.count===0 ? quote(progress,id,1).cost : offer.cost
@@ -209,6 +298,12 @@ export function start() {
       button.setAttribute('aria-label',`${level===0?'Открыть':'Улучшить'} «${stations[id].title}» · ${buyLabel(id,offer)} монет`)
       button.classList.toggle('locked',level===0)
       button.title = level===0 && progress.orders<offer.orders ? `${progress.orders} / ${offer.orders} заказов` : button.getAttribute('aria-label')!
+    }
+    get('progress-tab').classList.toggle('has-offer',globalOffer(progress)?.affordable===true)
+    if(selected!==null) {
+      const offer=quote(progress,selected,quantity)
+      const buy=stationCard.querySelector<HTMLButtonElement>('[data-local-buy]')
+      if(refreshPanel || !buy || buy.disabled===offer.affordable || quantity==='max') renderStation()
     }
     if(dialog.open) {
       if(refreshPanel) renderPanel()
@@ -229,7 +324,7 @@ export function start() {
       const cost = button.querySelector('.offer-cost')
       if(label) label.textContent = offerLabel(id,offer)
       if(cost) cost.textContent = buyLabel(id,offer)
-      button.disabled = !offer.affordable
+      button.disabled = unpacking.has(id) || !offer.affordable
       const forecast = get('forecast-'+id)
       if(forecast) forecast.textContent = forecastText(id,offer)
       const details=get('station-comparison-'+id)
@@ -238,13 +333,17 @@ export function start() {
       if(gate) gate.textContent = unlockText(offer)
     }
     if(panel==='team') for(const key of teamKeys) {
-      const cost = team[key].costs[progress[key]]
+      const {affordable}=teamOffer(progress,key)
       const button = get('hire-'+key) as HTMLButtonElement
-      button.disabled = cost===undefined || cost>progress.coins || progress.orders<team[key].orders
+      button.disabled = !affordable
       get('level-'+key).textContent = teamLevel(key)
     }
+    if(panel==='team') for(const key of Object.keys(ownerUpgrades) as OwnerUpgrade[]) {
+      const button=get('owner-'+key) as HTMLButtonElement
+      button.disabled=!ownerOffer(progress,key).affordable
+    }
     if(panel==='progress') {
-      const offer = globalUpgrades[progress.global]
+      const offer = globalOffer(progress)
       const button = document.getElementById('buy-perk') as HTMLButtonElement|null
       if(button && offer) button.disabled = progress.coins<offer.cost || progress.levels.filter(Boolean).length<offer.stations
     }
@@ -262,8 +361,9 @@ export function start() {
 
   function teamLevel(key:TeamUpgrade) {
     const item = team[key]
+    const {orders,ready}=teamOffer(progress,key)
     const count = `${progress[key]} / ${item.costs.length}`
-    return progress.orders<item.orders ? `${count} · ${progress.orders}/${item.orders} заказов` : count
+    return !ready ? 'Откройте ваниль и расширьте очередь' : progress.orders<orders ? `${count} · ${progress.orders}/${orders} заказов` : count
   }
 
   const states:Record<WorkPhase,string> = {
@@ -291,8 +391,8 @@ export function start() {
     preview.levels[id]=target
     const pair = (current:string,after:string) => current===after?after:`${current} → ${after}`
     const seconds = (state:typeof progress, value:number) =>
-      value ? statNumber.format(preparationTime(state,value,staffForStation(state,id,'chefs'),1)) : '—'
-    const price = (state:typeof progress, value:number) => value ? money(unitPrice(state,value)) : '—'
+      value ? statNumber.format(preparationTime(state,value,staffForStation(state,id,'chefs'),1,id)) : '—'
+    const price = (state:typeof progress, value:number) => value ? money(unitPrice(state,value,id)) : '—'
     const current=stationProjection(progress,id)
     const future=stationProjection(progress,id,target)
     const gain=future-current
@@ -334,10 +434,17 @@ export function start() {
       get('panel-description').textContent = 'Нанимайте сотрудников и приглашайте гостей'
       const icons = {chefs:'chef',cashiers:'cashier',traffic:'traffic',walking:'traffic',prep:'oven'} as const
       body.innerHTML = `<div class="card-list team-list">${teamKeys.map(key=>{
-        const item = team[key], cost = item.costs[progress[key]]
+        const item = team[key]
+        const {cost,affordable}=teamOffer(progress,key)
         return `<article class="card team-card"><span class="tab-icon ${key==='chefs'?'green':key==='cashiers'?'pink':'gold'}">${icon(icons[key])}</span>
           <div class="card-main"><strong>${item.title}</strong><small>${item.detail}</small><div class="team-level" id="level-${key}">${teamLevel(key)}</div></div>
-          <button id="hire-${key}" data-hire="${key}" class="buy" ${cost===undefined||cost>progress.coins||progress.orders<item.orders?'disabled':''}>${cost===undefined?'Готово':coin+format(cost)}</button></article>`
+          <button id="hire-${key}" data-hire="${key}" class="buy" ${affordable?'':'disabled'}>${cost===undefined?'Готово':coin+format(cost)}</button></article>`
+      }).join('')}</div><h3>Владелец</h3><div class="card-list team-list">${(Object.keys(ownerUpgrades) as OwnerUpgrade[]).map(key=>{
+        const item=ownerUpgrades[key]
+        const offer=ownerOffer(progress,key)
+        return `<article class="card team-card"><span class="tab-icon gold">${icon('star')}</span>
+          <div class="card-main"><strong>${item.title}</strong><small>${item.effect}</small><div class="team-level">Уровень ${offer.level}/${item.costs.length}${progress.orders<offer.orders?` · ${offer.orders} заказов`:''}</div></div>
+          <button data-owner="${key}" id="owner-${key}" class="buy" ${offer.affordable?'':'disabled'}>${offer.cost===undefined?'Готово':coin+format(offer.cost)}</button></article>`
       }).join('')}</div>`
     } else if (panel==='progress') {
       get('panel-title').textContent = 'Развитие'
@@ -349,7 +456,7 @@ export function start() {
       body.innerHTML = offlineMarkup(progress,coin)
     } else if (panel==='finale') {
       get('panel-title').textContent = 'Пончиковая завершена'
-      get('panel-description').textContent = 'Все три печи на уровне 100 и 30 улучшений куплены'
+      get('panel-description').textContent = 'Все цели смены выполнены'
       body.innerHTML = finaleMarkup(progress)
     } else {
       get('panel-title').textContent = 'Настройки'
@@ -365,6 +472,7 @@ export function start() {
   }
 
   function showPanel(next:typeof panel) {
+    closeStation()
     panel = next
     renderPanel()
     dialog.scrollTop = 0
@@ -400,7 +508,12 @@ export function start() {
   })
   body.addEventListener('click',event=>{
     const button = (event.target as HTMLElement).closest('button')
-    if(!button) return
+    if(!button || !slotIsCurrent()) return
+    if(button.dataset.owner && buyOwner(progress,button.dataset.owner as OwnerUpgrade)) {
+      save()
+      update(true)
+      void audio.chime('perk')
+    }
     if(button.dataset.qty) {
       quantity = quantities.find(value=>String(value)===button.dataset.qty) ?? 1
       update(true)
@@ -453,11 +566,14 @@ export function start() {
     stageWidth = stage.clientWidth
     stageHeight = stage.clientHeight
     service.project()
+    const dockTop=document.querySelector('.dock')!.getBoundingClientRect().top
     for(const id of stationIds) {
-      project(pins[id],LANE_X[id],DECK_Y+.33,OVEN_Z-1.10)
+      const point=screen(LANE_X[id],DECK_Y+.33,OVEN_Z-1.10)
+      pins[id].style.transform=`translate3d(${point.x.toFixed(1)}px,${Math.min(point.y,dockTop-5).toFixed(1)}px,0) translate(-50%,-100%)`
       const status=service.status(id)
       world.setProduction(id,status.phase,status.progress,status.portionCount)
     }
+    positionStation()
     world.render(time,motion)
   }
   let previous = performance.now()
@@ -465,6 +581,7 @@ export function start() {
   let lastSaveAt = progress.active
   document.addEventListener('visibilitychange',()=>{
     previous = performance.now()
+    if(!slotIsCurrent()) return
     if(document.hidden) save()
     else {
       grantOffline(progress,Date.now())
@@ -478,12 +595,25 @@ export function start() {
     if(document.documentElement.dataset.boot==='error') return
     let elapsed = Math.max(0,Math.min(1,(now-previous)/1000))
     previous = now
-    if(!paused && !document.hidden) {
+    if(!stale && !paused && !document.hidden) {
       while(elapsed>0) {
         const dt = Math.min(elapsed,.084)
         elapsed -= dt
         time += dt
         progress.active += dt
+        for(const [id,reveal] of unpacking) {
+          const elapsed=time-reveal.start
+          if(!reveal.particles && elapsed>=.32) {
+            reveal.particles=true
+            burst(id)
+          }
+          if(elapsed>=1.12) {
+            unpacking.delete(id)
+            service.open(id,true)
+            update(true)
+            notify(`Открыта станция «${stations[id].title}»`)
+          }
+        }
         service.tick(dt)
       }
     }

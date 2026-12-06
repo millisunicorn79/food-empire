@@ -126,13 +126,20 @@ export function createWorld(host: HTMLElement) {
     box(crate,0xbb865f,0,.37,0,1.14,.73,.75)
     for(const y of [.15,.63]) box(crate,0xe7b286,0,y,.392,1.17,.102,.056)
     box(crate,0xf0c691,0,.43,.407,.74,.09,.051).rotation.z=.51
-    box(crate,0xf6d7a2,0,.75,0,1.17,.057,.78)
-    batchRigid(pad,true)
+    const lids = [-1,1].map(side=>{
+      const hinge=group(crate,side*.585,.75,0)
+      box(hinge,0xf6d7a2,-side*.285,0,0,.57,.057,.78)
+      box(hinge,0xe7b286,-side*.27,.033,0,.075,.014,.78)
+      return hinge
+    })
+    batchRigid(crate)
+    const label=sign(crate,'ПЕЧЬ',0,.43,.439,.66,.23)
+    label.rotation.y=0
     const trimParent=register.trim.parent!
     trimParent.remove(register.trim)
     batchRigid(stand,true)
     trimParent.add(register.trim)
-    return { fixtures, pad, oven, variants, register, cooking, light, batch, steam, bubbles, stage:0, tier:0, time:-1, flash:-1 }
+    return { fixtures, pad, crate, lids, oven, variants, register, cooking, light, batch, steam, bubbles, stage:0, tier:0, time:-1, flash:-1 }
   })
   let previousRender = -1
   return {
@@ -148,7 +155,7 @@ export function createWorld(host: HTMLElement) {
     toggleZoom() { zoomed = !zoomed; resize(); return zoomed },
     setStation(id:Station, open:boolean, time?:number) {
       const item = equipment[id]
-      item.pad.visible = !open
+      item.pad.visible = !open || time!==undefined
       item.fixtures.visible = open
       item.time = time ?? -1
       dirty = true
@@ -188,9 +195,18 @@ export function createWorld(host: HTMLElement) {
       previousRender = time
       animatePier(time, motion)
       for(const item of equipment) {
-        const fade = item.time<0 ? 1 : Math.min(1,(time-item.time)/.52)
+        const elapsed=item.time<0 ? 2 : time-item.time
+        const opening=T.MathUtils.smoothstep(elapsed,0,.52)
+        item.lids.forEach((lid,index)=>{lid.rotation.z=(index ? -1 : 1)*opening*2.35})
+        item.crate.scale.setScalar(Math.max(.01,1-T.MathUtils.smoothstep(elapsed,.55,1.08)))
+        if(item.time>=0) item.pad.visible=elapsed<1.12
+        if(item.time<0 && !item.fixtures.visible) {
+          item.crate.scale.setScalar(1)
+          item.lids.forEach(lid=>{lid.rotation.z=0})
+        }
+        const fade = T.MathUtils.smoothstep(elapsed,.32,1.12)
         const bounce = fade + Math.sin(fade*Math.PI)*.28
-        item.fixtures.scale.setScalar(Math.max(.02,1-(1-bounce)*motion))
+        item.fixtures.scale.setScalar(Math.max(.02,bounce))
         const flash = item.flash<0?1:Math.min(1,(time-item.flash)/.52)
         item.oven.scale.setScalar(1+Math.sin(flash*Math.PI)*.11*motion)
         if(item.steam.visible) item.bubbles.forEach((bubble,index)=>{

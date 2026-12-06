@@ -5,7 +5,7 @@ import { orderCycle, stationProjection } from '../src/throughput.ts'
 import { advance, SEPARATION } from '../src/routes.ts'
 import { simulate, timepoints } from '../scripts/simulate.mjs'
 
-const fresh = () => readProgress(null)
+const fresh = () => readProgress('{"levels":[1,0,0]}')
 const seed = (properties) => readProgress(JSON.stringify({levels:[1,0,0],...properties}))
 
 test('only completed tickets pay, with the correct worker, price, tip and quantity exactly once', () => {

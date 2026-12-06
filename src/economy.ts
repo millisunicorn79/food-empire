@@ -17,7 +17,17 @@ export type Quantity = typeof quantities[number]
 export type TeamUpgrade = 'chefs' | 'cashiers' | 'traffic' | 'walking' | 'prep'
 export type IncomeEvent = [time: number, earned: number]
 export type OfflineNotice = { coins: number; seconds: number }
+export const ownerUpgrades = {
+  pace: { title: 'Скорость владельца', effect: '+20% к скорости ходьбы', costs: [12, 72, 280] },
+  bake: { title: 'Мастерство выпечки', effect: '+22% к скорости выпечки', costs: [18, 85, 320] },
+  carry: { title: 'Большой поднос', effect: 'Позволяет взять заказ ещё на одну порцию', costs: [25, 115] },
+  value: { title: 'Фирменная глазурь', effect: '+15% к цене порции', costs: [30, 125, 480] },
+  serve: { title: 'Быстрая выдача', effect: '+20% к скорости обслуживания', costs: [22, 105, 400] },
+  output: { title: 'Подготовка партии', effect: 'На 40% меньше времени на каждую дополнительную порцию', costs: [40, 160, 600] },
+} as const
+export type OwnerUpgrade = keyof typeof ownerUpgrades
 export type Progress = {
+  journey: boolean; owner: Record<OwnerUpgrade,number>; rewardClaimed: boolean
   coins: number; sold: number; orders: number; levels: [number, number, number]
   global: number; active: number; lifetime: number; tips: number; offline: number
   income: IncomeEvent[]; lastSeen: number; nextTicket: number; paid: [number, number, number]
@@ -98,7 +108,12 @@ export function readProgress(current:string|null, previous:string|null=null, leg
   const paid = Array.isArray(saved?.paid) ? saved.paid.map(n=>integer(n)) : []
   const notice = saved?.offlineNotice as Partial<OfflineNotice>|null
   return {
-    coins:integer(source?.coins),sold,orders,
+    journey: !source || saved?.journey===true,
+    owner: Object.fromEntries((Object.keys(ownerUpgrades) as OwnerUpgrade[]).map(key=>[
+      key,integer((saved?.owner as Partial<Progress['owner']>|undefined)?.[key],0,ownerUpgrades[key].costs.length),
+    ])) as Progress['owner'],
+    rewardClaimed: saved?.rewardClaimed===true,
+    coins:source ? integer(source.coins) : 5,sold,orders,
     levels:levels?[integer(levels[0],1,100),integer(levels[1],0,100),integer(levels[2],0,100)]:[oldLevel,oldStations>0?oldLevel:0,oldStations>1?oldLevel:0],
     chefs:integer(saved?.chefs,0,3),cashiers:integer(saved?.cashiers ?? v1?.staff,0,3),traffic:integer(saved?.traffic,0,4),
     walking:integer(saved?.walking,0,4),prep:integer(saved?.prep,0,4),
@@ -112,13 +127,64 @@ export function readProgress(current:string|null, previous:string|null=null, leg
 }
 
 export function restaurantProgress(state:Progress) {
-  return (state.levels.reduce((sum,n)=>sum+n,0)-1)/299*75+state.global/MAX_GLOBAL*25
+  const levels=(state.levels.reduce((sum,n)=>sum+n,0)-1)/299
+  if(!state.journey) return levels*75+state.global/MAX_GLOBAL*25
+  const goals=completionGoals(state)
+  return levels*65+state.global/MAX_GLOBAL*20+
+    Math.min(1,state.orders/goals.orders)*5+Math.min(1,state.lifetime/goals.revenue)*5+
+    (state.rewardClaimed || state.coins>=goals.reserve ? 5 : 0)
 }
 export function restaurantTier(state:Progress) {
   const percent = restaurantProgress(state)
   return RESTAURANT_MILESTONES.filter(m=>percent>=m-1e-8).length
 }
 export const nextRestaurant = (state:Progress) => restaurantTier(state)===5 ? { id:'restaurant-2', unlocked:true } : null
+
+export const completionGoals = (_state:Progress) => ({orders:120,revenue:8_000,reserve:2_000,reward:500})
+export function claimRestaurantReward(state:Progress) {
+  if(!state.journey || state.rewardClaimed || !nextRestaurant(state)) return 0
+  state.rewardClaimed=true
+  const {reward}=completionGoals(state)
+  state.coins=safeAdd(state.coins,reward)
+  return reward
+}
+
+export function ownerOffer(state:Progress,key:OwnerUpgrade) {
+  const level=state.owner[key]
+  const cost:number|undefined=ownerUpgrades[key].costs[level]
+  const orders=key==='pace'?2:4+level*5
+  return {level,cost,orders,affordable:cost!==undefined && state.orders>=orders && state.coins>=cost}
+}
+export function buyOwner(state:Progress,key:OwnerUpgrade) {
+  const offer=ownerOffer(state,key)
+  if(!offer.affordable || offer.cost===undefined) return false
+  state.coins-=offer.cost
+  state.owner[key]++
+  return true
+}
+
+export const queueCapacity = (state:Progress) => state.journey ? Math.min(5,1+Number(state.global>0)+Math.floor((state.global+6)/10)+state.traffic) : 5
+export const stationCapacity = (state:Progress,id:Station) =>
+  state.journey ? Math.min(5,queueCapacity(state)+Number(state.levels[id]>=25)) : 5
+export const registerDuration = (state:Progress,id:Station,cashiers:number) =>
+  registerTime(cashiers)/(id===0?1+state.owner.serve*.2:1)
+export function teamOffer(state:Progress,key:TeamUpgrade) {
+  const level=state[key]
+  const item=team[key]
+  const firstHire=state.journey && (key==='chefs' || key==='cashiers') && !level
+  const cost=firstHire ? 18 : item.costs[level]
+  const orders=firstHire ? 5 : item.orders
+  const ready=!firstHire || (state.levels[1]>0 && state.global>0)
+  return {cost,orders,ready,affordable:cost!==undefined && ready && state.orders>=orders && state.coins>=cost}
+}
+
+export function globalOffer(state:Progress) {
+  const original=globalUpgrades[state.global]
+  if(!original) return null
+  const first=state.journey && state.global===0
+  const upgrade=first ? {...original,title:'Больше гостей',detail:'+1 место в очередях ресторана',cost:12,stations:2} : original
+  return {...upgrade,affordable:state.coins>=upgrade.cost && state.levels.filter(Boolean).length>=upgrade.stations}
+}
 
 export function stationStats(level:number) {
   const tier = MILESTONES.filter(milestone => level >= milestone).length
@@ -130,36 +196,39 @@ export function stationStats(level:number) {
 }
 export const upgradeCost = (level:number) => Math.round(10*Math.pow(1+.077*(level-1),2.48))
 export const guestInterval = (state:Progress) => [7.6,6.1,4.7,3.55,2.5][state.traffic]*buffs(state.global).traffic
-export const walkSpeed = (state:Progress) => 2.85*(1+state.walking*.12)*buffs(state.global).walk
+export const walkSpeed = (state:Progress,id?:Station) => 2.85*(1+state.walking*.12)*buffs(state.global).walk*(id===0?1+state.owner.pace*.2:1)
 export const registerTime = (cashiers:number) => Math.max(.22,.88/(1+cashiers*.62))
-export const preparationTime = (state:Progress, level:number, assistants:number, portions:number) =>
-  stationStats(level).cook*(1+(portions-1)*.12)/((1+assistants*.23)*(1+state.prep*.15)*buffs(state.global).cook)
+export const preparationTime = (state:Progress, level:number, assistants:number, portions:number,id?:Station) =>
+  stationStats(level).cook*(1+(portions-1)*.12/(id===0?1+state.owner.output*(2/3):1))/
+    ((1+assistants*.23)*(1+state.prep*.15)*buffs(state.global).cook*(id===0?1+state.owner.bake*.22:1))
 
 export function staffForStation(state:Progress,id:Station,type:'chefs'|'cashiers') {
   const active = stationIds.filter(station=>state.levels[station]>0)
   const total = state[type]+buffs(state.global)[type]
   const index = active.indexOf(id)
-  return index<0?0:Math.floor(total/active.length)+Number(index<total%active.length)
+  return index<0?0:Math.floor(total/active.length)+Number(index<total%active.length)+Number(state.journey && type==='chefs' && state.levels[id]>=50)
 }
-export function portionOdds(state:Progress, level:number) {
+export function portionOdds(state:Progress, level:number,id?:Station) {
   const bonus = buffs(state.global).portions
   const two = Math.min(.97,(level>=4?.34:0)+level*.001*Number(level>=4)+bonus)
   const three = Math.min(.82,Math.max(0,two-.065),(level>=40?.26:0)+level*.0022*Number(level>=40)+bonus*.64)
-  return { two, three }
+  const carry=id===0 ? state.owner.carry : 0
+  return { two:Math.min(.97,two+carry*.21), three:Math.min(.82,three+Math.max(0,carry-1)*.24+(level>=40?carry*.055:0)) }
 }
-export function portionsFor(state:Progress, level:number, random:number) {
-  const odds = portionOdds(state,level)
+export function portionsFor(state:Progress, level:number, random:number,id?:Station) {
+  const odds = portionOdds(state,level,id)
   return (random<odds.three ? 3 : random<odds.two ? 2 : 1)
 }
-export function unitPrice(state:Progress,level:number) {
-  return Math.round(stationStats(level).price*buffs(state.global).profit*Math.pow(1.10,restaurantTier(state)))
+export function unitPrice(state:Progress,level:number,id?:Station) {
+  const global=state.journey && state.global>0 ? buffs(state.global).profit/2 : buffs(state.global).profit
+  return Math.round(stationStats(level).price*global*(id===0?1+state.owner.value*.15:1)*Math.pow(1.10,restaurantTier(state)))
 }
 
 export function quote(state:Progress,id:Station,quantity:Quantity) {
   const level = state.levels[id]
   if(level===0) {
-    const spec = stations[id]
-    const ready = state.orders>=spec.orders && (id!==2 || state.levels[1]>0)
+    const spec = state.journey && id===1 ? {orders:2,unlock:12} : stations[id]
+    const ready = state.orders>=spec.orders && (!state.journey || state.levels[0]>=2) && (id!==2 || state.levels[1]>0)
     return { count:1,cost:spec.unlock,target:1,affordable:ready && state.coins>=spec.unlock,orders:spec.orders,requiresPrevious:id===2 && state.levels[1]===0 }
   }
   let cost = 0, count = 0
@@ -180,15 +249,16 @@ export function buyStation(state:Progress,id:Station,quantity:Quantity) {
   return offer
 }
 export function buyTeam(state:Progress,key:TeamUpgrade) {
-  const spec = team[key], cost = spec.costs[state[key]]
-  if(cost===undefined || state.orders<spec.orders || state.coins<cost) return false
+  const {cost,affordable}=teamOffer(state,key)
+  if(cost===undefined || !affordable) return false
   state.coins-=cost
   state[key]++
   return true
 }
 export function buyGlobal(state:Progress) {
-  const upgrade = globalUpgrades[state.global]
-  if(!upgrade || state.levels.filter(n=>n>0).length<upgrade.stations || state.coins<upgrade.cost) return null
+  const offer = globalOffer(state)
+  if(!offer?.affordable) return null
+  const {affordable: _affordable, ...upgrade}=offer
   state.coins-=upgrade.cost
   state.global++
   return upgrade
@@ -199,7 +269,7 @@ export const TIP_WINDOW = 6.4
 export function assignOrder(state:Progress,station:Station,worker:number,portions:number,time:number,random:()=>number):Ticket|null {
   if(!state.levels[station] || !Number.isInteger(portions) || portions<1 || portions>3) return null
   const perks = buffs(state.global)
-  return {id:state.nextTicket++,station,worker,portions,price:unitPrice(state,state.levels[station]),time,
+  return {id:state.nextTicket++,station,worker,portions,price:unitPrice(state,state.levels[station],station),time,
     instant:random()<perks.instant,perfect:random()<perks.perfect,settled:false}
 }
 export function completeOrder(state:Progress,ticket:Ticket,worker:number,time:number) {

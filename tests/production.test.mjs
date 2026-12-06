@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Scene } from 'three'
-import { assignOrder, buyStation, completeOrder, quantities, quote, readProgress, stationIds, upgradeCost } from '../src/economy.ts'
+import { assignOrder, buyGlobal, buyOwner, buyStation, buyTeam, claimRestaurantReward, completionGoals, globalOffer, ownerOffer, stationCapacity, teamOffer, walkSpeed, completeOrder, quantities, quote, readProgress, stationIds, upgradeCost } from '../src/economy.ts'
 import { StationReservations } from '../src/production.ts'
 import { createService } from '../src/service.ts'
 
@@ -113,4 +113,94 @@ test('live service drains 100+ automated tickets per station at full capacity an
     else globalThis.document=oldDocument
     Math.random=oldRandom
   }
+})
+
+test('fresh shift grows from a solo owner through staged equipment, demand and staffing', () => {
+  const priorDocument=globalThis.document, priorRandom=Math.random
+  globalThis.document={createElement:testNode}
+  Math.random=()=>.31
+  try {
+    const state=readProgress(null)
+    assert.equal(state.coins,5)
+    assert.deepEqual(state.levels,[1,0,0])
+    assert.equal(buyStation(state,1,1),null)
+    assert.equal(buyTeam(state,'chefs'),false)
+    const scene=new Scene()
+    let payments=0
+    const service=createService(scene,testNode(),state,{project(){},completed(){payments++}},0)
+    assert.equal(service.status(0).queue,1)
+    assert.equal(service.status(1).queue,0)
+    const advanceUntil=(condition, limit=900)=>{
+      for(let elapsed=0;elapsed<limit && !condition();elapsed+=.05) {
+        state.active+=.05
+        service.tick(.05)
+      }
+      assert.ok(condition(), JSON.stringify({orders:state.orders,levels:state.levels,coins:state.coins,
+        queue:stationIds.map(id=>service.status(id))}))
+    }
+    advanceUntil(()=>state.orders===1)
+    assert.ok(buyStation(state,0,1))
+    advanceUntil(()=>quote(state,1,1).affordable)
+    const coins=state.coins
+    assert.ok(buyStation(state,1,1))
+    assert.equal(state.coins,coins-12)
+    assert.deepEqual(readProgress(JSON.stringify(state)).levels,[2,1,0])
+    assert.equal(service.status(1).queue,0)
+    service.open(1,true)
+    advanceUntil(()=>state.paid[1]>0)
+    assert.equal(state.chefs,0)
+    advanceUntil(()=>globalOffer(state)?.affordable===true)
+    assert.equal(buyGlobal(state).title,'Больше гостей')
+    assert.equal(stationCapacity(state,0),2)
+    advanceUntil(()=>teamOffer(state,'chefs').affordable)
+    assert.ok(buyTeam(state,'chefs'))
+    service.setStaff(true)
+    const before=[...state.paid]
+    advanceUntil(()=>state.paid.slice(0,2).every((ticket,id)=>ticket>before[id]))
+    advanceUntil(()=>ownerOffer(state,'pace').affordable)
+    const beforeSpeed=walkSpeed(state,0)
+    assert.ok(buyOwner(state,'pace'))
+    assert.ok(walkSpeed(state,0)>beforeSpeed)
+    assert.equal(payments,state.orders)
+    assert.equal(readProgress(JSON.stringify(state)).owner.pace,1)
+    assert.ok(stationIds.every(id=>service.status(id).recoveries===0))
+    advanceUntil(()=>quote(state,2,1).affordable)
+    assert.ok(buyStation(state,2,1))
+    service.open(2,true)
+    const goals=completionGoals(state)
+    advanceUntil(()=>{
+      if(state.active%2<.05) {
+        const upgrade=globalOffer(state)
+        if(upgrade?.affordable) {
+          buyGlobal(state)
+          service.setStaff(true)
+        } else {
+          const id=stationIds.reduce((lowest,id)=>state.levels[id]<state.levels[lowest]?id:lowest,0)
+          if(buyStation(state,id,'max')) service.setStaff(true)
+        }
+      }
+      return state.global===30 && state.levels.every(level=>level===100) &&
+        state.orders>=goals.orders && state.lifetime>=goals.revenue && state.coins>=goals.reserve
+    },2400)
+    assert.equal(claimRestaurantReward(state),goals.reward)
+    assert.ok(stationIds.every(id=>service.status(id).served>0))
+    assert.ok(stationIds.every(id=>service.status(id).recoveries===0))
+    console.log('Fresh R01 completed in',Math.round(state.active),'active seconds;',state.orders,'orders')
+  } finally {
+    if(priorDocument===undefined) delete globalThis.document
+    else globalThis.document=priorDocument
+    Math.random=priorRandom
+  }
+})
+
+test('completion requires the reserve and objectives and grants its reward once', () => {
+  const state=readProgress(null)
+  const goals=completionGoals(state)
+  Object.assign(state,{levels:[100,100,100],global:30,orders:goals.orders,sold:goals.orders,lifetime:goals.revenue,coins:goals.reserve-1})
+  assert.equal(claimRestaurantReward(state),0)
+  state.coins=goals.reserve
+  assert.equal(claimRestaurantReward(state),goals.reward)
+  const reopened=readProgress(JSON.stringify(state))
+  assert.equal(reopened.coins,goals.reserve+goals.reward)
+  assert.equal(claimRestaurantReward(reopened),0)
 })

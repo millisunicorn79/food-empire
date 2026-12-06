@@ -220,3 +220,16 @@ progress::-moz-progress-bar { background: #569e71; border-radius: 999px }
 .station-flow:empty { display: none }
 .station-stats .payback { color: #3b7059; white-space: normal }
 .meter::before { content: attr(data-operation); position: absolute; bottom: calc(100% + 3px); left: 50%; translate: -50% 0; background: #fff6dd; color: #513947; border-radius: 6px; padding: 2px 5px; font-size: 10px; font-weight: 850; white-space: nowrap }
+
+.station-popover { position: absolute; z-index: 3; width: min(278px,calc(100% - 16px)); max-height: calc(100% - 16px); overflow: auto; padding: 10px; border: 1px solid #fffdf4; border-radius: 16px; background: var(--paper); color: var(--ink); box-shadow: var(--shadow); pointer-events: auto }
+.station-popover header { display: flex; gap: 7px; align-items: center; margin-bottom: 6px }
+.station-popover header div { flex: 1; min-width: 0 }
+.station-popover header small { display: block }
+.station-popover .icon-button { min-width: 34px; min-height: 34px; width: 34px; height: 34px }
+.station-popover .quantity button { min-height: 34px; padding-inline: 5px }
+.station-popover .wide-buy { display: flex; align-items: center; justify-content: center; gap: 5px; margin-top: 6px }
+.station-ring { display: grid; place-items: center; width: 32px; height: 32px; flex: 0 0 32px; border-radius: 50%; font-size: 11px; font-weight: 850; background: radial-gradient(circle,var(--paper) 53%,transparent 56%),conic-gradient(#67a58f var(--level),#ecd1c1 0) }
+#progress-tab.has-offer { position: relative }
+#progress-tab.has-offer::after { position: absolute; content: ''; right: 3px; top: 3px; width: 8px; height: 8px; border: 1px solid var(--cream); border-radius: 50%; background: #d77891 }
+.order[data-status]:not([data-status="В очереди"])::after { content: attr(data-status); position: absolute; left: 50%; bottom: 100%; transform: translateX(-50%); color: #523c44; background: var(--cream); border-radius: 5px; padding: 1px 3px; font-size: 8px; white-space: nowrap }
+.save-conflict { position: fixed; left: 50%; top: 50%; transform: translate(-50%,-50%); z-index: 20; max-width: 85vw; width: max-content }
