@@ -127,7 +127,13 @@ test('fresh shift grows from a solo owner through staged equipment, demand and s
   try {
     const state=readProgress(null)
     assert.equal(state.coins,5)
-    assert.deepEqual(state.levels,[1,0,0])
+    assert.deepEqual(state.levels,[0,0,0])
+    assert.equal(buyStation(state,0,1),null)
+    assert.equal(readProgress(JSON.stringify(state)).restaurantOpened,false)
+    state.restaurantOpened=true
+    assert.ok(buyStation(state,0,1))
+    assert.equal(state.coins,5)
+    assert.deepEqual(readProgress(JSON.stringify(state)).levels,[1,0,0])
     assert.equal(buyStation(state,1,1),null)
     assert.equal(buyTeam(state,'chefs'),false)
     const scene=new Scene()

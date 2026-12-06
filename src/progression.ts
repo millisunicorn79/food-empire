@@ -11,7 +11,9 @@ export function duration(seconds:number) {
 }
 export function goal(state:Progress) {
   if(nextRestaurant(state)) return 'Пончиковая завершена'
-  if(state.orders===0) return 'Обслужите первого гостя'
+  if(!state.restaurantOpened) return 'Откройте «Сладкий причал»'
+  if(!state.levels[0]) return 'Распакуйте первую печь'
+  if(state.orders===0) return 'Дождитесь первого заказа'
   if(state.journey) {
     if(state.levels[0]===1) return 'Улучшите классическую печь'
     if(!state.levels[1]) return 'Распакуйте ванильную печь'
@@ -35,6 +37,17 @@ export function goal(state:Progress) {
   const next = MILESTONES.find(m=>m>level)
   return next ? `Улучшите все печи до уровня ${next}` : `Улучшения ресторана · ${state.global}/${MAX_GLOBAL}`
 }
+export function tutorialTarget(state:Progress) {
+  if(state.tutorialSkipped || !state.restaurantOpened) return null
+  if(!state.levels[0]) return 'first-crate'
+  if(!state.orders) return null
+  if(state.levels[0]===1) return 'first-crate'
+  if(!state.levels[1]) return 'vanilla-crate'
+  if(!state.global) return 'progress-tab'
+  if(!state.chefs && !state.cashiers) return 'team-tab'
+  return null
+}
+
 export function perkMarkup(state:Progress,coin:string) {
   const percent = Math.floor(restaurantProgress(state)+1e-8)
   const tier = restaurantTier(state)

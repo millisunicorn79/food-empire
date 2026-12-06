@@ -183,7 +183,7 @@ test('frames the queue above equipment and captures the pier and income forecast
   await page.addInitScript(()=>{ Math.random=()=>.24 })
   await page.goto('/')
   await expect(page.locator('.meter:visible').first()).toBeVisible()
-  await expect(page.locator('.brand span')).toHaveText('v0.4.3+progression')
+  await expect(page.locator('.brand span')).toHaveText('v0.4.3+spec4')
   const pin = page.locator('.station-pin[data-station="0"]')
   for (const zoomed of [false, true]) {
     await expect.poll(() => page.evaluate(() => {
@@ -218,6 +218,7 @@ for (const orientation of ['portrait', 'landscape']) {
     await page.setViewportSize(viewport)
     await page.emulateMedia({reducedMotion:'reduce'})
     await page.goto('/')
+    await page.locator('#open-without-guide').tap()
     await expect(page.locator('html')).toHaveAttribute('data-boot','ready')
     const zoom = page.locator('#zoom')
     await zoom.tap()
@@ -233,3 +234,20 @@ for (const orientation of ['portrait', 'landscape']) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width)
   })
 }
+
+test('new shift opens once and the free starter crate survives reload',async({page})=>{
+  await page.goto('/')
+  await expect(page.locator('#open-restaurant')).toBeVisible()
+  expect(await data(page)).toMatchObject({restaurantOpened:false,levels:[0,0,0],coins:5,orders:0})
+  await page.locator('#open-restaurant').click()
+  await expect(page.locator('#first-crate')).toHaveClass(/tutorial-target/)
+  await page.reload()
+  await expect(page.locator('html')).toHaveAttribute('data-boot','ready')
+  await expect(page.locator('#panel')).toBeHidden()
+  await page.locator('#first-crate').click()
+  await expect.poll(()=>data(page)).toMatchObject({restaurantOpened:true,levels:[1,0,0],coins:5})
+  await page.reload()
+  await expect(page.locator('html')).toHaveAttribute('data-boot','ready')
+  await expect(page.locator('#first-crate')).not.toHaveClass(/locked/)
+  expect((await data(page)).levels).toEqual([1,0,0])
+})

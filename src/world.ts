@@ -135,8 +135,24 @@ export function createWorld(host: HTMLElement) {
     trimParent.add(register.trim)
     return { fixtures, pad, crate, lids, oven, variants, register, cooking, light, batch, steam, bubbles, stage:0, tier:0, time:-1, flash:-1 }
   })
+  const raycaster=new T.Raycaster()
+  const pointer=new T.Vector2()
   let previousRender = -1
   return {
+    stationAt(clientX:number,clientY:number) {
+      const bounds=host.getBoundingClientRect()
+      pointer.set((clientX-bounds.left)/bounds.width*2-1,1-(clientY-bounds.top)/bounds.height*2)
+      raycaster.setFromCamera(pointer,camera)
+      let nearest=Infinity
+      let station:Station|undefined
+      for(const id of stationIds) {
+        const {pad,crate,fixtures,oven}=equipment[id]
+        const hit=raycaster.intersectObject(pad.visible ? crate : oven,true)
+          .find(hit=>hit.object.visible && (pad.visible || fixtures.visible))
+        if(hit && hit.distance<nearest) { station=id; nearest=hit.distance }
+      }
+      return station
+    },
     scene,camera,canvas:renderer.domElement,
     assertReady() {
       renderer.debug.onShaderError = null

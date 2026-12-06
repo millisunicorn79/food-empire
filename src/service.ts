@@ -256,10 +256,10 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
       }
       guest.coin.visible=false
       root.position.y = DECK_Y
-      const exitX=x+OUT_OFFSET
+      const exitX=Math.min(x+OUT_OFFSET,3.77)
       const target = !guest.turning ? {x:exitX,z:GUEST_Z}
         : !guest.beyondGate ? {x:exitX,z:GATE_Z}
-        : {x:Math.min(exitX,3.77),z:hooks.streetEnd?.() ?? streetEnd}
+        : {x:exitX,z:hooks.streetEnd?.() ?? streetEnd}
       const arrived = move(guest.model,target,dt,'leave',guest.beyondGate?[]:positions,guest.phase,guest.pace)
       root.position.y=DECK_Y*(1-T.MathUtils.smoothstep(root.position.z,GATE_Z, GATE_Z+.5))
       if(!arrived) continue
@@ -417,6 +417,7 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
 
   return {
     open, setStaff,
+    showOwner() { lanes[0].worker.root.visible=true },
     status(id:Station) {
       const lane=lanes[id]
       while(lane.finished.length && lane.finished[0]<=time-60) lane.finished.shift()

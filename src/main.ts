@@ -2,7 +2,7 @@ import * as T from 'three'
 import { buyGlobal, buyOwner, buyStation, buyTeam, checkpoint, claimRestaurantReward, globalOffer, grantOffline, incomePerMinute, LEGACY_KEY, MAX_LEVEL, MILESTONES, nextRestaurant, ownerOffer, ownerUpgrades, portionOdds, PREVIOUS_KEY, preparationTime, quantities, quote, readProgress, restaurantProgress, restaurantTier, SAVE_KEY, staffForStation, stationIds, stations, stationStats, team, teamOffer, unitPrice, type OwnerUpgrade, type Quantity, type Station, type TeamUpgrade } from './economy.ts'
 import { stationProjection } from './throughput.ts'
 import { createAudio } from './audio.ts'
-import { finaleMarkup, goal, money, offlineMarkup, perkMarkup, tierNames } from './progression.ts'
+import { finaleMarkup, goal, money, offlineMarkup, perkMarkup, tierNames, tutorialTarget } from './progression.ts'
 import { icon } from './icons.ts'
 import { DECK_Y, LANE_X, OVEN_Z } from './routes.ts'
 import { createService } from './service.ts'
@@ -66,7 +66,7 @@ export function start() {
   let quantity:Quantity = 1
   let paused = false
   let time = 0
-  let panel: 'stations'|'team'|'settings'|'progress'|'offline'|'finale' = 'stations'
+  let panel: 'stations'|'team'|'settings'|'progress'|'offline'|'finale'|'opening' = 'stations'
   let stageWidth = stage.clientWidth, stageHeight = stage.clientHeight
   const body = get('panel-body')
   const pins:HTMLButtonElement[] = []
@@ -213,8 +213,11 @@ export function start() {
     },
   },motion)
 
+  if(progress.restaurantOpened && !progress.levels[0]) service.showOwner()
+
   function finishIfReady() {
     if(!nextRestaurant(progress) || progress.finaleSeen || progress.offlineNotice) return
+    for(const id of stationIds) if(progress.levels[id]>0) burst(id)
     progress.finaleSeen=true
     claimRestaurantReward(progress)
     save()
@@ -226,7 +229,7 @@ export function start() {
   function celebrateStage(previous:number) {
     const current = restaurantTier(progress)
     if(current<=previous) return
-    for(const id of stationIds) if(progress.levels[id]>0) burst(id)
+    if(current<5) for(const id of stationIds) if(progress.levels[id]>0) burst(id)
     notify(`Пончиковая: этап ${current*20}%. Цена всех блюд выросла на 10%.`)
     if(current<5) void audio.chime('tier')
     finishIfReady()
@@ -264,11 +267,21 @@ export function start() {
     button.dataset.station = String(id)
     button.dataset.flavor = String(id)
     button.innerHTML = `<span class="pin-icon"></span><span class="pin-name">${stations[id].title}</span><span class="pin-cost"></span>`
+    if(id===0) button.id='first-crate'
+    if(id===1) button.id='vanilla-crate'
     button.setAttribute('aria-expanded','false')
     button.addEventListener('click',()=>{ if(progress.levels[id]) showStation(id); else action(id) })
     markers.append(button)
     pins.push(button)
   }
+
+  stage.addEventListener('click',event=>{
+    const id=world.stationAt(event.clientX,event.clientY)
+    if(id===undefined || !progress.restaurantOpened || unpacking.has(id)) return
+    event.stopPropagation()
+    if(progress.levels[id]) showStation(id)
+    else action(id)
+  })
 
   function buyLabel(id:Station, offer:ReturnType<typeof quote>) {
     if(progress.levels[id]>=MAX_LEVEL) return 'Ур. 100'
@@ -299,10 +312,15 @@ export function start() {
       const glyph = level===0?'lock':level===MAX_LEVEL?'check':'up'
       button.querySelector('.pin-icon')!.innerHTML = icon(glyph)
       const shownCost = offer.count===0 ? quote(progress,id,1).cost : offer.cost
-      button.querySelector('.pin-cost')!.innerHTML = level===MAX_LEVEL?'100':coin+(shownCost<10000?format(shownCost):brief.format(shownCost))
+      button.querySelector('.pin-cost')!.innerHTML = level===MAX_LEVEL?'MAX':!level && !shownCost?'Бесплатно':coin+(shownCost<10000?format(shownCost):brief.format(shownCost))
       button.setAttribute('aria-label',`${level===0?'Открыть':'Улучшить'} «${stations[id].title}» · ${buyLabel(id,offer)} монет`)
       button.classList.toggle('locked',level===0)
       button.title = level===0 && progress.orders<offer.orders ? `${progress.orders} / ${offer.orders} заказов` : button.getAttribute('aria-label')!
+    }
+    const guide=tutorialTarget(progress)
+    for(const id of ['first-crate','vanilla-crate','progress-tab','team-tab']) {
+      const button=get(id)
+      button.classList.toggle('tutorial-target',guide===id && !(button as HTMLButtonElement).disabled)
     }
     get('progress-tab').classList.toggle('has-offer',globalOffer(progress)?.affordable===true)
     if(selected!==null) {
@@ -419,7 +437,12 @@ export function start() {
     const focused = document.activeElement as HTMLElement | null
     const actionId = focused?.id
     const focusTarget = focused && body.contains(focused)
-    if (panel==='stations') {
+    get('close').hidden=panel==='opening'
+    if(panel==='opening') {
+      get('panel-title').textContent='Сладкий причал'
+      get('panel-description').textContent='Первая смена'
+      body.innerHTML='<img class="opening-thumbnail" src="/sweet-pier.webp" alt="Причал пончиковой"><button class="buy wide-buy" id="open-restaurant">OPEN</button><button class="setting-row" id="open-without-guide">Открыть без подсказок</button>'
+    } else if (panel==='stations') {
       get('panel-title').textContent = 'Станции'
       get('panel-description').textContent = 'Оценка выручки до и после улучшения'
       body.innerHTML = `<div class="quantity" aria-label="Количество уровней за покупку">${quantities.map(value=>`<button id="qty-${value}" data-qty="${value}" aria-pressed="${quantity===value}">${value==='max'?'MAX':'×'+value}</button>`).join('')}</div>
@@ -468,7 +491,7 @@ export function start() {
       get('panel-description').textContent = 'Прогресс сохраняется в этом браузере'
       body.innerHTML = `<button id="pause" class="setting-row">${icon(paused?'play':'pause')} ${paused?'Продолжить игру':'Поставить на паузу'}</button>
         <button id="sound" class="setting-row" aria-pressed="${progress.sound}">${icon('star')} Звук: ${progress.sound?'включён':'выключен'}</button>
-        <p class="save-state">${icon('check')} ${save()?'Прогресс сохранён':'Хранилище недоступно'}</p>`
+         ${progress.journey && !progress.tutorialSkipped?'<button id="skip-guide" class="setting-row">Отключить подсказки</button>':''}<p class="save-state">${icon('check')} ${save()?'Прогресс сохранён':'Хранилище недоступно'}</p>`
     }
     if(focusTarget && actionId) {
       const replacement = document.getElementById(actionId) as HTMLButtonElement | null
@@ -505,7 +528,8 @@ export function start() {
       finishIfReady()
     }
   })
-  dialog.addEventListener('click',event=>{ if(event.target===dialog) dialog.close() })
+  dialog.addEventListener('cancel',event=>{if(panel==='opening') event.preventDefault()})
+  dialog.addEventListener('click',event=>{ if(event.target===dialog && panel!=='opening') dialog.close() })
   get('zoom').addEventListener('click',()=>{
     const zoomed = world.toggleZoom()
     get('zoom').setAttribute('aria-pressed',String(zoomed))
@@ -514,6 +538,24 @@ export function start() {
   body.addEventListener('click',event=>{
     const button = (event.target as HTMLElement).closest('button')
     if(!button || !slotIsCurrent()) return
+    if(button.id==='open-restaurant' || button.id==='open-without-guide') {
+      if(progress.restaurantOpened) return
+      progress.restaurantOpened=true
+      get('status').textContent='Открыто'
+      progress.tutorialSkipped=button.id==='open-without-guide'
+      service.showOwner()
+      save()
+      dialog.close()
+      update()
+      for(const id of stationIds) burst(id)
+      void audio.chime('tier')
+      return
+    }
+    if(button.id==='skip-guide') {
+      progress.tutorialSkipped=true
+      save()
+      update(true)
+    }
     if(button.dataset.owner && buyOwner(progress,button.dataset.owner as OwnerUpgrade)) {
       save()
       update(true)
@@ -600,7 +642,7 @@ export function start() {
     if(document.documentElement.dataset.boot==='error') return
     let elapsed = Math.max(0,Math.min(1,(now-previous)/1000))
     previous = now
-    if(!stale && !paused && !document.hidden) {
+    if(!stale && !paused && !document.hidden && progress.restaurantOpened) {
       while(elapsed>0) {
         const dt = Math.min(elapsed,.084)
         elapsed -= dt
@@ -639,7 +681,11 @@ export function start() {
   grantOffline(progress,Date.now())
   save(false)
   update()
-  if(progress.offlineNotice) showPanel('offline')
+  if(!progress.restaurantOpened) {
+    get('status').textContent='Закрыто'
+    showPanel('opening')
+  }
+  else if(progress.offlineNotice) showPanel('offline')
   else finishIfReady()
   requestAnimationFrame(frame)
   return world.canvas

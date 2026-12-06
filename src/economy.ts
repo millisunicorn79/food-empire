@@ -27,7 +27,7 @@ export const ownerUpgrades = {
 } as const
 export type OwnerUpgrade = keyof typeof ownerUpgrades
 export type Progress = {
-  journey: boolean; owner: Record<OwnerUpgrade,number>; rewardClaimed: boolean
+  journey: boolean; restaurantOpened: boolean; tutorialSkipped: boolean; owner: Record<OwnerUpgrade,number>; rewardClaimed: boolean
   coins: number; sold: number; orders: number; levels: [number, number, number]
   global: number; active: number; lifetime: number; tips: number; offline: number
   income: IncomeEvent[]; lastSeen: number; nextTicket: number; paid: [number, number, number]
@@ -109,12 +109,14 @@ export function readProgress(current:string|null, previous:string|null=null, leg
   const notice = saved?.offlineNotice as Partial<OfflineNotice>|null
   return {
     journey: !source || saved?.journey===true,
+    restaurantOpened: !!source && saved?.restaurantOpened!==false,
+    tutorialSkipped: !!source && (saved?.tutorialSkipped===true || saved?.restaurantOpened===undefined),
     owner: Object.fromEntries((Object.keys(ownerUpgrades) as OwnerUpgrade[]).map(key=>[
       key,integer((saved?.owner as Partial<Progress['owner']>|undefined)?.[key],0,ownerUpgrades[key].costs.length),
     ])) as Progress['owner'],
     rewardClaimed: saved?.rewardClaimed===true,
     coins:source ? integer(source.coins) : 5,sold,orders,
-    levels:levels?[integer(levels[0],1,100),integer(levels[1],0,100),integer(levels[2],0,100)]:[oldLevel,oldStations>0?oldLevel:0,oldStations>1?oldLevel:0],
+    levels:levels?[integer(levels[0],typeof saved?.restaurantOpened==='boolean'?0:1,100),integer(levels[1],0,100),integer(levels[2],0,100)]:[source?oldLevel:0,oldStations>0?oldLevel:0,oldStations>1?oldLevel:0],
     chefs:integer(saved?.chefs,0,3),cashiers:integer(saved?.cashiers ?? v1?.staff,0,3),traffic:integer(saved?.traffic,0,4),
     walking:integer(saved?.walking,0,4),prep:integer(saved?.prep,0,4),
     global:integer(saved?.global,0,MAX_GLOBAL),
@@ -127,7 +129,7 @@ export function readProgress(current:string|null, previous:string|null=null, leg
 }
 
 export function restaurantProgress(state:Progress) {
-  const levels=(state.levels.reduce((sum,n)=>sum+n,0)-1)/299
+  const levels=Math.max(0,state.levels.reduce((sum,n)=>sum+n,0)-1)/299
   if(!state.journey) return levels*75+state.global/MAX_GLOBAL*25
   const goals=completionGoals(state)
   return levels*65+state.global/MAX_GLOBAL*20+
@@ -228,7 +230,8 @@ export function quote(state:Progress,id:Station,quantity:Quantity) {
   const level = state.levels[id]
   if(level===0) {
     const spec = state.journey && id===1 ? {orders:2,unlock:12} : stations[id]
-    const ready = state.orders>=spec.orders && (!state.journey || state.levels[0]>=2) && (id!==2 || state.levels[1]>0)
+    const ready = id===0 ? state.restaurantOpened :
+      state.orders>=spec.orders && (!state.journey || state.levels[0]>=2) && (id!==2 || state.levels[1]>0)
     return { count:1,cost:spec.unlock,target:1,affordable:ready && state.coins>=spec.unlock,orders:spec.orders,requiresPrevious:id===2 && state.levels[1]===0 }
   }
   let cost = 0, count = 0
