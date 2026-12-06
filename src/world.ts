@@ -59,18 +59,12 @@ export function createWorld(host: HTMLElement) {
     const { clientWidth:w,clientHeight:h } = host
     if (!w || !h) return
     const aspect = w/h
-    const portrait = aspect < 1
-    const target = new T.Vector3(0, .35, .76)
-    const pitch = T.MathUtils.degToRad(portrait ? 66 : 61)
-    const yaw = T.MathUtils.degToRad(portrait ? 2 : 8)
-    const ground = 25 * Math.cos(pitch)
-    camera.position.copy(target).add(new T.Vector3(
-      Math.sin(yaw) * ground,
-      25 * Math.sin(pitch),
-      -Math.cos(yaw) * ground,
-    ))
+    const target = new T.Vector3(0, .35, .7)
+    const elevation = T.MathUtils.degToRad(80)
+    camera.position.set(target.x, target.y+25*Math.sin(elevation), target.z-25*Math.cos(elevation))
     camera.lookAt(target)
-    const width = Math.max(11.9, 12.8 * aspect) * (zoomed ? .9 : 1)
+    const scale = zoomed ? .92 : 1
+    const width = Math.max(13.2, 15.4*aspect)*scale
     camera.left = -width/2
     camera.right = width/2
     camera.top = width/aspect/2
