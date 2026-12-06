@@ -96,10 +96,10 @@ export function start() {
     stationCard.innerHTML=`<header><span class="food-icon"><img src="/donut.svg" alt=""></span><div><strong>${stations[id].title}</strong><small>${stations[id].subtitle}</small></div>
       <span class="station-ring" style="--level:${level}%" aria-label="Уровень ${level} из 100">${level}</span>
       <button type="button" class="icon-button" data-focus="close" aria-label="Закрыть карточку">${icon('close')}</button></header>
-      <div class="station-stats">${comparisonText(id,offer)}</div>
-      <p class="forecast">${forecastText(id,offer)}</p>
+      <div class="station-stats" data-local-details>${comparisonText(id,offer)}</div>
+      <p class="forecast" data-local-forecast>${forecastText(id,offer)}</p>
       <div class="quantity" aria-label="Количество уровней">${quantities.map(value=>`<button type="button" data-local-qty="${value}" data-focus="qty-${value}" aria-pressed="${quantity===value}">${value==='max'?'MAX':'×'+value}</button>`).join('')}</div>
-      <button class="buy wide-buy" type="button" data-local-buy data-focus="buy" ${offer.affordable?'':'disabled'}>${offerLabel(id,offer)} · ${coin}${buyLabel(id,offer)}</button>`
+      <button class="buy wide-buy" type="button" data-local-buy data-focus="buy" ${offer.affordable?'':'disabled'}><span data-local-label>${offerLabel(id,offer)}</span> · ${coin}<span data-local-cost>${buyLabel(id,offer)}</span></button>`
     if(focusTarget) stationCard.querySelector<HTMLButtonElement>(`[data-focus="${focusTarget}"]`)?.focus({preventScroll:true})
   }
   function showStation(id:Station) {
@@ -324,9 +324,27 @@ export function start() {
     }
     get('progress-tab').classList.toggle('has-offer',globalOffer(progress)?.affordable===true)
     if(selected!==null) {
-      const offer=quote(progress,selected,quantity)
-      const buy=stationCard.querySelector<HTMLButtonElement>('[data-local-buy]')
-      if(refreshPanel || !buy || buy.disabled===offer.affordable || quantity==='max') renderStation()
+      const id=selected
+      if(refreshPanel) renderStation()
+      else {
+        const offer=quote(progress,id,quantity)
+        const buy=stationCard.querySelector<HTMLButtonElement>('[data-local-buy]')!
+        buy.disabled=!offer.affordable
+        for(const [selector,text] of [
+          ['[data-local-label]',offerLabel(id,offer)],
+          ['[data-local-cost]',buyLabel(id,offer)],
+          ['[data-local-forecast]',forecastText(id,offer)],
+        ]) {
+          const target=stationCard.querySelector(selector)!
+          if(target.textContent!==text) target.textContent=text
+        }
+        const details=stationCard.querySelector<HTMLElement>('[data-local-details]')!
+        const comparison=comparisonText(id,offer)
+        if(details.dataset.comparison!==comparison) {
+          details.innerHTML=comparison
+          details.dataset.comparison=comparison
+        }
+      }
     }
     if(dialog.open) {
       if(refreshPanel) renderPanel()
