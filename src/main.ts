@@ -483,7 +483,7 @@ export function start() {
           return `<article class="card station-card" data-flavor="${id}" data-recipe="${recipes[id].id}">
             <span class="food-icon"><img src="/donut.svg" alt=""></span>
             <div class="card-main"><strong>${stations[id].title}</strong><small>${level>0?`Уровень <b id="level-${id}">${level}</b> / 100 · ${tierNames[stationStats(level).tier]}`:stations[id].subtitle}</small><small>${level>0?stations[id].subtitle:''}</small><div class="station-stats" id="station-comparison-${id}">${comparisonText(id,offer)}</div>${stats}<p id="forecast-${id}" class="forecast">${forecastText(id,offer)}</p><p id="station-flow-${id}" class="station-flow"></p></div>
-            <button id="buy-${id}" data-buy="${id}" class="buy" ${offer.affordable?'':'disabled'}><span>${label}</span>${level===MAX_LEVEL?icon('check'):`<span>${coin}<b class="offer-cost">${buyLabel(id,offer)}</b></span>`}</button></article>`
+            <button id="buy-${id}" data-buy="${id}" class="buy" ${offer.affordable && !unpacking.has(id)?'':'disabled'}><span>${label}</span>${level===MAX_LEVEL?icon('check'):`<span>${coin}<b class="offer-cost">${buyLabel(id,offer)}</b></span>`}</button></article>`
         }).join('')}</div>`
       syncDiagnostics()
     } else if (panel==='team') {
@@ -688,7 +688,7 @@ export function start() {
           if(elapsed>=1.12) {
             unpacking.delete(id)
             service.open(id,true)
-            update(true)
+            update()
             notify(`Открыта станция «${stations[id].title}»`)
           }
         }
