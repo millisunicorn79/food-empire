@@ -382,7 +382,7 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
       case 'carry':
         const ready=move(worker,register,dt,'carry',[],0,pace)
         const assistantReady=!lane.assistant ||
-          move(lane.assistant.model,assistantRegister,dt,'carry',[],.7,walkSpeed(progress,id))
+          move(lane.assistant.model,assistantRegister,dt,'carry',[],.7,walkSpeed(progress))
         if(ready && assistantReady) setStep(lane,'handoff',serviceSpeed+.24)
         break
       case 'handoff': {
@@ -418,6 +418,8 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
           }
           front.celebrateUntil = time+CELEBRATION_TIME
           front.bubble.hidden=true
+          front.bubble.dataset.remaining=''
+          front.bubble.dataset.status='В очереди'
           lane.queue.shift()
           lane.departing.push(front)
           if(payment) {
@@ -443,6 +445,8 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
       Number(lane.secondTray.visible && lane.secondTreats[0].visible)
     const state = lane.step+':'+shown
     if(lane.meter.dataset.serviceState!==state) lane.meter.dataset.serviceState = state
+    const carriers=lane.assistant?'2':'1'
+    if(lane.meter.dataset.carriers!==carriers) lane.meter.dataset.carriers=carriers
     lane.meter.hidden = lane.step!=='cook'
     lane.meter.classList.toggle('instant',lane.ticket?.instant===true)
     if(!lane.meter.hidden) {
@@ -522,7 +526,7 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
       for(const assistant of helpers) {
         if(lanes[assistant.lane].assistant===assistant) continue
         if(!assistant.arrived) {
-          assistant.arrived=move(assistant.model,assistant.target,dt)
+          assistant.arrived=move(assistant.model,assistant.target,dt,'walk',[],.7,walkSpeed(progress))
           appearance(assistant.model,assistant.born)
           continue
         }
@@ -533,7 +537,7 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
       }
       for(const cashier of cashiers) {
         if(!cashier.arrived) {
-          cashier.arrived=move(cashier.model,cashier.target,dt)
+          cashier.arrived=move(cashier.model,cashier.target,dt,'walk',[],0,walkSpeed(progress))
           appearance(cashier.model,cashier.born)
           continue
         }
