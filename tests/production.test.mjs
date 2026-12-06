@@ -4,6 +4,7 @@ import { Scene } from 'three'
 import { assignOrder, buyGlobal, buyOwner, buyStation, buyTeam, claimRestaurantReward, completionGoals, globalOffer, ownerOffer, stationCapacity, teamOffer, walkSpeed, completeOrder, quantities, quote, readProgress, stationIds, upgradeCost } from '../src/economy.ts'
 import { StationReservations } from '../src/production.ts'
 import { createService } from '../src/service.ts'
+import { advance, staffRoute } from '../src/routes.ts'
 
 test('all batch sizes charge exactly the summed legacy prices and respect funds and the cap', () => {
   for(const size of quantities) {
@@ -89,17 +90,61 @@ test('opening a new lane transfers an existing cashier on foot before it counts 
     assert.equal(service.status(0).teamReady,2)
     assert.equal(service.status(1).teamReady,0)
     let crossedAisle=false
-    for(let i=0;i<100 && !service.status(1).teamReady;i++) {
+    for(let i=0;i<160 && !service.status(1).teamReady;i++) {
       const {x,z}=cashier.position
       service.tick(.025)
       assert.ok(Math.hypot(cashier.position.x-x,cashier.position.z-z)<=walkSpeed(state)*.025+.001)
       if(Math.abs(cashier.position.x-x)>.001 && cashier.position.x<1) {
-        assert.ok(Math.abs(cashier.position.z+1.65)<.01)
+        assert.ok(Math.abs(cashier.position.z+1.99)<.01)
         crossedAisle=true
       }
     }
     assert.ok(crossedAisle)
     assert.equal(service.status(1).teamReady,1)
+  } finally {
+    if(priorDocument===undefined) delete globalThis.document
+    else globalThis.document=priorDocument
+  }
+})
+
+test('opposing cross-lane staff routes leave room to pass across all three stations', () => {
+  for(const [left,right] of [[-3.72,-.58],[-.58,2.56],[-3.72,2.56]]) {
+    const east={x:left,z:-.91}, west={x:right,z:-.91}
+    const eastRoute=[...staffRoute(east,west),{...west}]
+    const westRoute=[...staffRoute(west,east),{...east}]
+    let minimum=Infinity
+    for(let i=0;i<200 && (eastRoute.length || westRoute.length);i++) {
+      if(eastRoute.length && advance(east,eastRoute[0],.065).arrived) eastRoute.shift()
+      if(westRoute.length && advance(west,westRoute[0],.065).arrived) westRoute.shift()
+      minimum=Math.min(minimum,Math.hypot(east.x-west.x,east.z-west.z))
+    }
+    assert.ok(minimum>=.67)
+    assert.equal(eastRoute.length+westRoute.length,0)
+  }
+})
+
+test('a helper promoted to a new oven keeps its model and walks to the new station', () => {
+  const priorDocument=globalThis.document
+  globalThis.document={createElement:testNode}
+  try {
+    const state=readProgress(JSON.stringify({levels:[40,0,0],chefs:1,journey:true,restaurantOpened:true}))
+    const scene=new Scene()
+    const service=createService(scene,testNode(),state,{project(){},completed(){}},1)
+    const helper=scene.children.find(({position})=>position.x===.52 && position.z===-3.32+1.03)
+    assert.ok(helper)
+    const start=helper.position.clone()
+    state.levels[1]=1
+    service.open(1,true)
+    assert.ok(helper.position.equals(start))
+    assert.equal(helper.parent,scene)
+    assert.equal(helper.scale.x,1)
+    for(let i=0;i<180;i++) {
+      const {x,z}=helper.position
+      service.tick(.025)
+      assert.ok(Math.hypot(helper.position.x-x,helper.position.z-z)<=walkSpeed(state)*.025+.001)
+    }
+    assert.ok(Math.abs(helper.position.x+3.72)<.02)
+    assert.ok(Math.abs(helper.position.z+.91)<.02)
   } finally {
     if(priorDocument===undefined) delete globalThis.document
     else globalThis.document=priorDocument

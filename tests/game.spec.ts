@@ -183,7 +183,7 @@ test('frames the queue above equipment and captures the pier and income forecast
   await page.addInitScript(()=>{ Math.random=()=>.24 })
   await page.goto('/')
   await expect(page.locator('.meter:visible').first()).toBeVisible()
-  await expect(page.locator('.brand span')).toHaveText('v0.4.3+spec5')
+  await expect(page.locator('.brand span')).toHaveText((await page.title()).replace('FOOD EMPIRE ',''))
   const pin = page.locator('.station-pin[data-station="0"]')
   for (const zoomed of [false, true]) {
     await expect.poll(() => page.evaluate(() => {
@@ -251,3 +251,39 @@ test('new shift opens once and the free starter crate survives reload',async({pa
   await expect(page.locator('#first-crate')).not.toHaveClass(/locked/)
   expect((await data(page)).levels).toEqual([1,0,0])
 })
+
+for(const phase of ['cook','carry','staff'] as const) {
+  test(`reloading during ${phase} preserves paid orders and reconstructs the kitchen`,async({page})=>{
+    await seed(page,key3,{
+      ...base(150,[12,0,0]),journey:true,restaurantOpened:true,tutorialSkipped:true,
+      orders:20,sold:20,cashiers:3,lifetime:100,paid:[20,0,0],nextTicket:21,
+    })
+    await page.goto('/')
+    if(phase==='staff') await page.locator('#vanilla-crate').click()
+    await page.waitForFunction(phase=>{
+      const meter=document.querySelector<HTMLElement>('.meter[data-station="'+(phase==='staff'?1:0)+'"]')
+      return phase==='staff'?Number(meter?.dataset.teamMoving)>0:meter?.dataset.serviceState?.startsWith(phase+':')
+    },phase,{timeout:55000})
+    await page.evaluate(key=>{
+      addEventListener('pagehide',()=>{
+        sessionStorage.setItem('qa-before-reload',localStorage.getItem(key)!)
+      },{once:true})
+    },key3)
+    await page.reload()
+    await expect(page.locator('html')).toHaveAttribute('data-boot','ready')
+    const before=await page.evaluate(()=>JSON.parse(sessionStorage.getItem('qa-before-reload')!))
+    expect(before).toBeTruthy()
+    const loaded=await data(page)
+    for(const field of ['coins','orders','sold','lifetime','paid','levels','cashiers']) {
+      expect(loaded[field],field).toEqual(before[field])
+    }
+    if(phase==='staff') {
+      expect(loaded.levels).toEqual([12,1,0])
+      await expect(page.locator('.meter[data-station="1"]')).toHaveAttribute('data-team-moving','0')
+    }
+    await expect.poll(async()=> (await data(page)).orders,{timeout:55000}).toBeGreaterThan(before.orders)
+    const settled=await data(page)
+    expect(settled.coins-loaded.coins).toBe(settled.lifetime-loaded.lifetime)
+    expect(settled.paid.some((ticket:number,id:number)=>ticket>before.paid[id])).toBe(true)
+  })
+}

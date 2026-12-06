@@ -10,6 +10,18 @@ export const ENTRY_Z = 5.86
 export const QUEUE_GAP = 1.06
 export const QUEUE_LIMIT = 5
 export const SEPARATION = .69
+export const STAFF_AISLE_Z = -1.65
+const STAFF_PASS_OFFSET = .34
+
+export function staffAisle(fromX:number,toX:number) {
+  return STAFF_AISLE_Z+(toX>fromX?STAFF_PASS_OFFSET:-STAFF_PASS_OFFSET)
+}
+
+export function staffRoute(position:Point,target:Point):Point[] {
+  if(Math.abs(position.x-target.x)<.02) return []
+  const z=staffAisle(position.x,target.x)
+  return [{x:position.x,z},{x:target.x,z}]
+}
 
 export function angleToward(from: number, target: number, rate: number) {
   const delta = Math.atan2(Math.sin(target-from),Math.cos(target-from))
