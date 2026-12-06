@@ -233,3 +233,4 @@ progress::-moz-progress-bar { background: #569e71; border-radius: 999px }
 #progress-tab.has-offer::after { position: absolute; content: ''; right: 3px; top: 3px; width: 8px; height: 8px; border: 1px solid var(--cream); border-radius: 50%; background: #d77891 }
 .order[data-status]:not([data-status="В очереди"])::after { content: attr(data-status); position: absolute; left: 50%; bottom: 100%; transform: translateX(-50%); color: #523c44; background: var(--cream); border-radius: 5px; padding: 1px 3px; font-size: 8px; white-space: nowrap }
 .save-conflict { position: fixed; left: 50%; top: 50%; transform: translate(-50%,-50%); z-index: 20; max-width: 85vw; width: max-content }
+.order[data-remaining]:not([data-remaining=""])::before { content: 'Осталось ' attr(data-remaining); position: absolute; top: 100%; left: 50%; transform: translateX(-50%); background: var(--cream); border-radius: 5px; padding: 1px 3px; font-size: 8px; white-space: nowrap }

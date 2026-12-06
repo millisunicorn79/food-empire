@@ -264,12 +264,12 @@ export function buyGlobal(state:Progress) {
   return upgrade
 }
 
-export type Ticket = { id:number; station:Station; worker:number; portions:number; price:number; time:number; instant:boolean; perfect:boolean; settled:boolean }
+export type Ticket = { id:number; guestId?:number; station:Station; worker:number; portions:number; price:number; time:number; instant:boolean; perfect:boolean; settled:boolean }
 export const TIP_WINDOW = 6.4
-export function assignOrder(state:Progress,station:Station,worker:number,portions:number,time:number,random:()=>number):Ticket|null {
+export function assignOrder(state:Progress,station:Station,worker:number,portions:number,time:number,random:()=>number,guestId?:number):Ticket|null {
   if(!state.levels[station] || !Number.isInteger(portions) || portions<1 || portions>3) return null
   const perks = buffs(state.global)
-  return {id:state.nextTicket++,station,worker,portions,price:unitPrice(state,state.levels[station],station),time,
+  return {id:state.nextTicket++,guestId,station,worker,portions,price:unitPrice(state,state.levels[station],station),time,
     instant:random()<perks.instant,perfect:random()<perks.perfect,settled:false}
 }
 export function completeOrder(state:Progress,ticket:Ticket,worker:number,time:number) {

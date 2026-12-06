@@ -200,6 +200,11 @@ export function start() {
 
   const service = createService(world.scene,markers,progress,{
     project,
+    streetEnd() {
+      let z=8.6
+      while(z<28 && screen(0,0,z).y>-65) z+=.5
+      return z
+    },
     completed(reward,x,z) {
       save()
       update()

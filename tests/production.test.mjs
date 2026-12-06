@@ -44,6 +44,11 @@ test('exclusive reservations reject wrong lanes, guests, phases and stale leases
     assert.equal(lane.advance(ticket,phase,15+index),true)
   }
   assert.equal(lane.canSettle(ticket,stranger,19),false)
+  assert.equal(lane.canSettle(ticket,guest,19),false)
+  assert.equal(lane.deliverThrough(ticket,stranger,3,19),0)
+  assert.equal(lane.deliverThrough(ticket,guest,1,19),1)
+  assert.equal(lane.deliverThrough(ticket,guest,1,19),1)
+  assert.equal(lane.deliverThrough(ticket,guest,3,19),3)
   assert.equal(lane.canSettle(ticket,guest,19),true)
   assert.ok(completeOrder(state,ticket,0,19))
   lane.leave(guest)
