@@ -70,6 +70,42 @@ function testNode() {
   }
 }
 
+test('opening a new lane transfers an existing cashier on foot before it counts as staffed', () => {
+  const priorDocument=globalThis.document
+  globalThis.document={createElement:testNode}
+  try {
+    const state=readProgress(JSON.stringify({levels:[1,0,0],cashiers:3}))
+    const scene=new Scene()
+    const service=createService(scene,testNode(),state,{project(){},completed(){}},1)
+    const cashier=scene.children.find(({position})=>position.x===1.55 && position.z===.04)
+    assert.ok(cashier)
+    const start=cashier.position.clone()
+    assert.equal(service.status(0).teamReady,3)
+
+    state.levels[1]=1
+    service.open(1,true)
+    assert.ok(cashier.position.equals(start))
+    assert.equal(cashier.scale.x,1)
+    assert.equal(service.status(0).teamReady,2)
+    assert.equal(service.status(1).teamReady,0)
+    let crossedAisle=false
+    for(let i=0;i<100 && !service.status(1).teamReady;i++) {
+      const {x,z}=cashier.position
+      service.tick(.025)
+      assert.ok(Math.hypot(cashier.position.x-x,cashier.position.z-z)<=walkSpeed(state)*.025+.001)
+      if(Math.abs(cashier.position.x-x)>.001 && cashier.position.x<1) {
+        assert.ok(Math.abs(cashier.position.z+1.65)<.01)
+        crossedAisle=true
+      }
+    }
+    assert.ok(crossedAisle)
+    assert.equal(service.status(1).teamReady,1)
+  } finally {
+    if(priorDocument===undefined) delete globalThis.document
+    else globalThis.document=priorDocument
+  }
+})
+
 test('live service drains 100+ automated tickets per station at full capacity and preserves the ledger', () => {
   const oldDocument=globalThis.document, oldRandom=Math.random
   globalThis.document={createElement:testNode}
