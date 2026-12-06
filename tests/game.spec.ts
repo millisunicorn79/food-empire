@@ -183,7 +183,7 @@ test('frames the queue above equipment and captures the pier and income forecast
   await page.addInitScript(()=>{ Math.random=()=>.24 })
   await page.goto('/')
   await expect(page.locator('.meter:visible').first()).toBeVisible()
-  await expect(page.locator('.brand span')).toHaveText('v0.4.3+spec4')
+  await expect(page.locator('.brand span')).toHaveText('v0.4.3+spec5')
   const pin = page.locator('.station-pin[data-station="0"]')
   for (const zoomed of [false, true]) {
     await expect.poll(() => page.evaluate(() => {

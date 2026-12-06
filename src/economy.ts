@@ -2,6 +2,7 @@ export const SAVE_KEY = 'food-empire.v3'
 export const PREVIOUS_KEY = 'food-empire.v2'
 export const LEGACY_KEY = 'food-empire.v1'
 export const MAX_LEVEL = 100
+export const STATION_MAX_REWARD = 120
 export const MILESTONES = [10, 25, 50, 75, 100] as const
 export const RESTAURANT_MILESTONES = [20, 40, 60, 80, 100] as const
 export const OFFLINE_LIMIT = 4*60*60
@@ -249,7 +250,9 @@ export function buyStation(state:Progress,id:Station,quantity:Quantity) {
   if(!offer.affordable) return null
   state.coins -= offer.cost
   state.levels[id] = offer.target
-  return offer
+  const maxReward=state.journey && offer.target===MAX_LEVEL ? STATION_MAX_REWARD : 0
+  state.coins=safeAdd(state.coins,maxReward)
+  return {...offer,maxReward}
 }
 export function buyTeam(state:Progress,key:TeamUpgrade) {
   const {cost,affordable}=teamOffer(state,key)

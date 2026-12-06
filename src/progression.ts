@@ -1,4 +1,4 @@
-import { completionGoals, globalOffer, incomePerMinute, MAX_GLOBAL, MILESTONES, nextRestaurant, restaurantProgress, restaurantTier, RESTAURANT_MILESTONES, stations, type Progress } from './economy.ts'
+import { completionGoals, MAX_LEVEL, globalOffer, incomePerMinute, MAX_GLOBAL, MILESTONES, nextRestaurant, restaurantProgress, restaurantTier, RESTAURANT_MILESTONES, stations, type Progress } from './economy.ts'
 import { icon } from './icons.ts'
 
 const clockFormat = new Intl.NumberFormat('ru-RU')
@@ -45,6 +45,10 @@ export function tutorialTarget(state:Progress) {
   if(!state.levels[1]) return 'vanilla-crate'
   if(!state.global) return 'progress-tab'
   if(!state.chefs && !state.cashiers) return 'team-tab'
+  if(!state.owner.pace) return 'team-tab'
+  if(!state.levels[2]) return 'blueberry-crate'
+  if(state.levels.some(level=>level<MAX_LEVEL)) return 'stations-tab'
+  if(state.global<MAX_GLOBAL) return 'progress-tab'
   return null
 }
 

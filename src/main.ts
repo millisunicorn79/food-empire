@@ -85,6 +85,7 @@ export function start() {
     selected=null
     stationCard.hidden=true
     if(focus) pin.focus()
+    syncTutorial()
   }
   function renderStation() {
     if(selected===null) return
@@ -110,6 +111,7 @@ export function start() {
     stationCard.hidden=false
     renderStation()
     positionStation()
+    syncTutorial()
   }
   stationCard.addEventListener('click',event=>{
     const button=(event.target as HTMLElement).closest('button')
@@ -200,10 +202,8 @@ export function start() {
 
   const service = createService(world.scene,markers,progress,{
     project,
-    streetEnd() {
-      let z=8.6
-      while(z<28 && screen(0,0,z).y>-65) z+=.5
-      return z
+    streetEdge() {
+      return -Math.max(8.5,world.camera.right*(1+90/Math.max(stageWidth,1)))
     },
     completed(reward,x,z) {
       save()
@@ -253,6 +253,7 @@ export function start() {
     if(!opening) burst(id)
     if(!opening && oldTier<tier) service.setStaff(true)
     notify(opening ? `Распаковываем «${stations[id].title}»` :
+      purchased.maxReward ? `${stations[id].title} · MAX · +${purchased.maxReward} монет` :
       tier>oldTier ? `${tierNames[tier]} печь · уровень ${purchased.target}` : `${stations[id].title} · уровень ${purchased.target}`)
     if(tier>oldTier || opening) void audio.chime('tier')
     celebrateStage(oldStage)
@@ -269,6 +270,7 @@ export function start() {
     button.innerHTML = `<span class="pin-icon"></span><span class="pin-name">${stations[id].title}</span><span class="pin-cost"></span>`
     if(id===0) button.id='first-crate'
     if(id===1) button.id='vanilla-crate'
+    if(id===2) button.id='blueberry-crate'
     button.setAttribute('aria-expanded','false')
     button.addEventListener('click',()=>{ if(progress.levels[id]) showStation(id); else action(id) })
     markers.append(button)
@@ -284,7 +286,7 @@ export function start() {
   })
 
   function buyLabel(id:Station, offer:ReturnType<typeof quote>) {
-    if(progress.levels[id]>=MAX_LEVEL) return 'Ур. 100'
+    if(progress.levels[id]>=MAX_LEVEL) return 'MAX'
     if(progress.levels[id]===0) return format(offer.cost)
     if(offer.count===0) return format(quote(progress,id,1).cost)
     return format(offer.cost)
@@ -317,11 +319,6 @@ export function start() {
       button.classList.toggle('locked',level===0)
       button.title = level===0 && progress.orders<offer.orders ? `${progress.orders} / ${offer.orders} заказов` : button.getAttribute('aria-label')!
     }
-    const guide=tutorialTarget(progress)
-    for(const id of ['first-crate','vanilla-crate','progress-tab','team-tab']) {
-      const button=get(id)
-      button.classList.toggle('tutorial-target',guide===id && !(button as HTMLButtonElement).disabled)
-    }
     get('progress-tab').classList.toggle('has-offer',globalOffer(progress)?.affordable===true)
     if(selected!==null) {
       const id=selected
@@ -350,6 +347,20 @@ export function start() {
       if(refreshPanel) renderPanel()
       else syncPanelOffers()
     }
+    syncTutorial()
+  }
+
+  function syncTutorial() {
+    const guide=tutorialTarget(progress)
+    const panelTarget=panel==='progress' && guide==='progress-tab' ? 'buy-perk'
+      : panel==='team' && guide==='team-tab' ? (progress.chefs || progress.cashiers ? 'owner-pace' : 'hire-chefs')
+      : null
+    for(const id of ['first-crate','vanilla-crate','blueberry-crate','stations-tab','progress-tab','team-tab','buy-perk','owner-pace','hire-chefs']) {
+      const button=document.getElementById(id) as HTMLButtonElement|null
+      if(button) button.classList.toggle('tutorial-target',!button.disabled && (dialog.open ? id===panelTarget : id===guide && selected===null))
+    }
+    const local=stationCard.querySelector<HTMLButtonElement>('[data-local-buy]')
+    local?.classList.toggle('tutorial-target',selected===0 && guide==='first-crate' && !local.disabled)
   }
 
   function offerLabel(id:Station, offer:ReturnType<typeof quote>) {
@@ -526,6 +537,7 @@ export function start() {
       dialog.showModal()
       get('panel-title').focus({preventScroll:true})
     }
+    syncTutorial()
   }
   get('settings').innerHTML = icon('settings')
   get('zoom').innerHTML = icon('zoom')
@@ -540,6 +552,7 @@ export function start() {
   get('settings').addEventListener('click',()=>showPanel('settings'))
   get('close').addEventListener('click',()=>dialog.close())
   dialog.addEventListener('close',()=>{
+    syncTutorial()
     if(panel==='offline') {
       progress.offlineNotice=null
       save()

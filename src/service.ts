@@ -10,25 +10,27 @@ const OUT_OFFSET = 1.07
 const GUEST_OFFSET = -.14
 const WALK_SPEED = 2.85
 const GATE_Z = ENTRY_Z+.76
-const streetEnd = 8.6
+const ARRIVAL_STREET_Z = 7.78
+const DEPARTURE_STREET_Z = 10.1
+const STREET_EDGE = -8.5
 const BUBBLE_HEIGHT = 1.76
 const CELEBRATION_TIME = .36
 const PAYMENT_TIME = .12
 type Guest = {
   model: Person; bubble: HTMLDivElement; count: HTMLElement; gifts: Map<Station,T.Group>; gift?: T.Group; coin: T.Mesh; celebrateUntil: number; id: number; style: number
-  portions: number; active: boolean; turning: boolean; phase: number; approaching:boolean; beyondGate:boolean; pace:number
+  portions: number; active: boolean; turning: boolean; phase: number; approaching:boolean; beyondGate:boolean; street:boolean; pace:number
 }
 type Worker = { model: Person; lane: Station; born: number; target: Point; arrived: boolean; utensil?: T.Group }
 type Lane = {
   id: Station; x: number; enabled: boolean; dedicated: boolean; queue: Guest[]; departing: Guest[]
-  spawnIn: number; worker: Person; tray: T.Group; treats: T.Group[]; meter: HTMLDivElement
+  spawnIn: number; assistant:Worker|null; secondTray:T.Group; secondTreats:T.Group[]; splitSales:number; worker: Person; tray: T.Group; treats: T.Group[]; meter: HTMLDivElement
   step: WorkPhase; timer: number; duration: number; ticket: Ticket | null; born: number; utensil: T.Group
   reservations: StationReservations<Guest>; finished: number[]; served: number; recoveries: number
 }
 
 type Hooks = {
   project: (node: HTMLElement,x:number,y:number,z:number) => void
-  streetEnd?: () => number
+  streetEdge?: (z:number) => number
   completed: (reward: {amount:number;tip:number;perfect:boolean},x:number,z:number) => void
 }
 export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progress, hooks:Hooks, motion:number) {
@@ -37,6 +39,8 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
   let time = 0
   const helpers: Worker[] = []
   const cashiers: Worker[] = []
+  let staffUpdate:boolean|undefined
+  let streetArrivalAt=0
   const handStart = new T.Vector3(), handEnd = new T.Vector3(), carried = new T.Vector3()
   const trayOffset = new T.Vector3(.025,.013,.081)
   const receivingOffset = new T.Vector3(0,.015,.071)
@@ -60,17 +64,22 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
     meter.dataset.station = String(id)
     meter.hidden = true
     overlay.append(meter)
-    const tray = group(scene)
-    cylinder(tray,0xffe7b6,0,-.013,0,.235,.034,.18)
-    const treats = Array.from({length:3},(_,i) => {
-      const treat = donut(tray,((i%3)-1)*.111,.044+Math.floor(i/3)*.035,(i%2-.5)*.10,.066,stations[id].color)
-      treat.rotation.x = -Math.PI/2
-      batchRigid(treat,true)
-      return treat
-    })
-    tray.visible = false
+    function makeTray() {
+      const tray = group(scene)
+      cylinder(tray,0xffe7b6,0,-.013,0,.235,.034,.18)
+      const treats = Array.from({length:3},(_,i) => {
+        const treat = donut(tray,(i-1)*.111,.044,(i%2-.5)*.10,.066,stations[id].color)
+        treat.rotation.x = -Math.PI/2
+        batchRigid(treat,true)
+        return treat
+      })
+      tray.visible=false
+      return {tray,treats}
+    }
+    const {tray,treats}=makeTray()
+    const {tray:secondTray,treats:secondTreats}=makeTray()
     const utensil = spatula(worker)
-    return { utensil,id,x,worker,tray,treats,meter,enabled:false,dedicated:id===0 || !progress.journey,queue:[],departing:[],spawnIn:guestInterval(progress),step:'waiting',timer:0,duration:1,ticket:null,born:-1, reservations:new StationReservations<Guest>(id),finished:[],served:0,recoveries:0 }
+    return { utensil,id,x,worker,tray,treats,secondTray,secondTreats,assistant:null,splitSales:0,meter,enabled:false,dedicated:id===0 || !progress.journey,queue:[],departing:[],spawnIn:guestInterval(progress),step:'waiting',timer:0,duration:1,ticket:null,born:-1, reservations:new StationReservations<Guest>(id),finished:[],served:0,recoveries:0 }
   })
 
   function spawn(lane:Lane, warm = false) {
@@ -86,7 +95,7 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
       const coin = cylinder(model.palm,0xf2bc59,0,0,.048,.067,.028,.067)
       coin.rotation.x = Math.PI/2
       coin.visible = false
-      guest = {model,bubble,count:bubble.querySelector('b')!,gifts:new Map(),coin,portions:1,active:false,turning:false,approaching:false,beyondGate:false,pace:WALK_SPEED,phase:style*.61,celebrateUntil:0,id:0,style}
+      guest = {model,bubble,count:bubble.querySelector('b')!,gifts:new Map(),coin,portions:1,active:false,turning:false,approaching:false,beyondGate:false,street:false,pace:WALK_SPEED,phase:style*.61,celebrateUntil:0,id:0,style}
       guestPool.push(guest)
     }
     if(guest.gift) guest.gift.visible=false
@@ -109,10 +118,10 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
     guest.bubble.dataset.remaining = ''
     const root = guest.model.root
     const entrance=lane.x+GUEST_OFFSET
-    const offset=(style%2===0?-.48:.48)
-    root.position.set(warm?entrance:entrance+offset,warm?DECK_Y:0,
-      warm ? GUEST_Z+lane.queue.length*QUEUE_GAP : hooks.streetEnd?.() ?? streetEnd)
+    root.position.set(warm?entrance:hooks.streetEdge?.(ARRIVAL_STREET_Z) ?? STREET_EDGE,warm?DECK_Y:0,
+      warm ? GUEST_Z+lane.queue.length*QUEUE_GAP : ARRIVAL_STREET_Z)
     guest.approaching=!warm
+    guest.street=!warm
     guest.beyondGate=false
     guest.pace=WALK_SPEED*(.93+(style%7)*.025)
     root.rotation.y = Math.PI
@@ -188,6 +197,11 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
   }
 
   function setStaff(animate = false) {
+    if(lanes.some(lane=>lane.assistant)) {
+      staffUpdate=Boolean(staffUpdate || animate)
+      return
+    }
+    staffUpdate=undefined
     assignTeam('chefs',animate)
     assignTeam('cashiers',animate)
   }
@@ -217,18 +231,28 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
     if(animate && motion) lane.worker.root.scale.setScalar(.15)
     lane.born = animate ? time : -1
     lane.spawnIn = guestInterval(progress)
-    for(let i=0;i<(progress.journey?1:id===0?4:2);i++) spawn(lane,!progress.journey)
+    if(progress.journey) lane.spawnIn=0
+    else for(let i=0;i<(id===0?4:2);i++) spawn(lane,true)
     assignStationChefs(animate)
     setStaff(animate)
   }
   for(const id of stationIds) if(progress.levels[id]>0) open(id)
 
   function setStep(lane:Lane, step:WorkPhase, duration = 1) {
-    if(step!=='waiting' && step!=='taking' && (!lane.ticket || !lane.reservations.advance(lane.ticket,step,time))) return
+    if(step!=='waiting' && step!=='taking' && (!lane.ticket || !lane.reservations.advance(lane.ticket,step,time,lane.ticket.portions-Number(!!lane.assistant)))) return
     lane.step = step
     lane.duration = duration
     lane.timer = 0
   }
+  function releaseAssistant(lane:Lane) {
+    lane.secondTray.visible=false
+    if(lane.assistant) {
+      lane.assistant.arrived=false
+      lane.assistant.utensil!.visible=false
+      lane.assistant=null
+    }
+  }
+
   function tickLane(lane:Lane, dt:number, onDuty:boolean) {
     const {id,x} = lane
     const worker=operator(lane), utensil=toolFor(lane)
@@ -236,14 +260,16 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
     if(interrupted) {
       lane.recoveries++
       lane.tray.visible=false
+      releaseAssistant(lane)
       interrupted.guest.bubble.classList.remove('ordering')
       if(interrupted.guest.gift) interrupted.guest.gift.visible=false
       interrupted.guest.bubble.dataset.remaining=''
       setStep(lane,'waiting')
       // Retain the unpaid ticket and its agreed price and portions on retry.
     }
-    const all = [...lane.queue,...lane.departing]
-    const positions = all.map(g=>g.model.root.position)
+    const positions = [...lane.queue,...lane.departing].map(guest=>guest.model.root.position)
+    const departing = lanes.flatMap(lane=>lane.departing.map(guest=>guest.model.root.position))
+    const walking = lanes.flatMap(lane=>lane.queue.filter(guest=>guest.approaching).map(guest=>guest.model.root.position))
     for (const guest of lane.departing) {
       const root = guest.model.root
       if(time<guest.celebrateUntil) {
@@ -258,9 +284,9 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
       root.position.y = DECK_Y
       const exitX=Math.min(x+OUT_OFFSET,3.77)
       const target = !guest.turning ? {x:exitX,z:GUEST_Z}
-        : !guest.beyondGate ? {x:exitX,z:GATE_Z}
-        : {x:exitX,z:hooks.streetEnd?.() ?? streetEnd}
-      const arrived = move(guest.model,target,dt,'leave',guest.beyondGate?[]:positions,guest.phase,guest.pace)
+        : !guest.beyondGate ? {x:exitX,z:DEPARTURE_STREET_Z}
+        : {x:hooks.streetEdge?.(DEPARTURE_STREET_Z) ?? STREET_EDGE,z:DEPARTURE_STREET_Z}
+      const arrived = move(guest.model,target,dt,'leave',guest.beyondGate?departing:positions,guest.phase,guest.pace)
       root.position.y=DECK_Y*(1-T.MathUtils.smoothstep(root.position.z,GATE_Z, GATE_Z+.5))
       if(!arrived) continue
       if(!guest.turning) { guest.turning=true; lane.reservations.clearCrossing(guest); continue }
@@ -275,7 +301,11 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
       const guest = lane.queue[i]
       const entrance= x+GUEST_OFFSET
       if(guest.approaching) {
-        if(move(guest.model,{x:entrance,z:GATE_Z},dt,'walk',positions,guest.phase,guest.pace)) guest.approaching=false
+        const target = guest.street ? {x:entrance,z:ARRIVAL_STREET_Z} : {x:entrance,z:GATE_Z}
+        if(move(guest.model,target,dt,'walk',[...walking,...departing],guest.phase,guest.pace)) {
+          if(guest.street) guest.street=false
+          else guest.approaching=false
+        }
         guest.model.root.position.y=DECK_Y*(1-T.MathUtils.smoothstep(guest.model.root.position.z,GATE_Z,GATE_Z+.5))
         continue
       }
@@ -286,11 +316,13 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
     }
     const front = lane.queue[0]
     const frontMovedOut = !lane.reservations.crossing
-    const atEntry = lane.queue.some(guest=>guest.approaching) || positions.some(p=>Math.hypot(p.x-(x+GUEST_OFFSET),p.z-GATE_Z)<SEPARATION+.08)
+    const entry=hooks.streetEdge?.(ARRIVAL_STREET_Z) ?? STREET_EDGE
+    const atEntry = positions.some(p=>Math.hypot(p.x-entry,p.z-ARRIVAL_STREET_Z)<SEPARATION+.08)
     lane.spawnIn -= dt
-    if(lane.spawnIn<=0 && lane.queue.length<stationCapacity(progress,id) && !atEntry) {
+    if(lane.spawnIn<=0 && lane.queue.length<stationCapacity(progress,id) && !atEntry && time>=streetArrivalAt) {
       spawn(lane)
-      lane.spawnIn = guestInterval(progress)
+      streetArrivalAt=time+.34
+      lane.spawnIn = guestInterval(progress)*(.86+(sequence%7)*.047)
     }
 
     if(!onDuty) return
@@ -300,6 +332,7 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
     const serviceSpeed = registerDuration(progress,effortId,stationCashiers)
     const register = {x:x+CHEF_OFFSET,z:SERVICE_Z}
     const pace = walkSpeed(progress,effortId)
+    const assistantRegister={x:x+.52,z:SERVICE_Z-.74}
     lane.timer += dt
     utensil.visible = lane.step==='cook'
     switch(lane.step) {
@@ -322,31 +355,53 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
         if(lane.timer>=lane.duration) setStep(lane,'to-oven')
         break
       case 'to-oven':
-        if(move(worker,{x:register.x,z:WORK_Z},dt,pace>=2.8?'run':'walk',[],0,pace)) {
+        if(move(worker,{x:register.x,z:WORK_Z},dt,'run',[],0,pace*(progress.journey?1.18:1))) {
+          if((lane.ticket?.portions ?? 0)>1) lane.assistant=helpers.find(helper=>helper.lane===id && helper.arrived) ?? null
           setStep(lane,'cook',lane.ticket?.instant ? .08 : preparationTime(progress,progress.levels[id],stationChefs,front.portions,effortId))
         }
         break
       case 'cook':
         face(worker,Math.PI,dt,'cook')
+        if(lane.assistant) {
+          lane.assistant.utensil!.visible=true
+          face(lane.assistant.model,Math.PI,dt,'cook',.7)
+        }
         if(lane.timer>=lane.duration) {
-          lane.treats.forEach((treat,i) => { treat.visible = i<(lane.ticket?.portions ?? front.portions) })
+          const primary=(lane.ticket?.portions ?? front.portions)-Number(!!lane.assistant)
+          lane.treats.forEach((treat,i) => { treat.visible = i<primary })
+          if(lane.assistant) {
+            lane.assistant.utensil!.visible=false
+            lane.secondTray.visible=true
+            lane.secondTreats.forEach((treat,i)=>{treat.visible=i===0})
+          }
           lane.tray.visible = true
           utensil.visible = false
           setStep(lane,'carry')
         }
         break
       case 'carry':
-        if(move(worker,register,dt,'carry',[],0,pace)) setStep(lane,'handoff',serviceSpeed+.24)
+        const ready=move(worker,register,dt,'carry',[],0,pace)
+        const assistantReady=!lane.assistant ||
+          move(lane.assistant.model,assistantRegister,dt,'carry',[],.7,walkSpeed(progress,id))
+        if(ready && assistantReady) setStep(lane,'handoff',serviceSpeed+.24)
         break
       case 'handoff': {
         face(worker,0,dt,'serve')
         const mix = Math.max(0,T.MathUtils.smoothstep(lane.timer/lane.duration,.28,1))
-        updateTray(lane,front,mix)
+        const secondMix=lane.assistant?T.MathUtils.smoothstep(lane.timer/lane.duration,.42,1):0
+        updateTrays(lane,front,mix,secondMix)
+        if(lane.assistant) face(lane.assistant.model,0,dt,'serve',.7)
         if(lane.ticket) {
           const ticket=lane.ticket
-          const delivered=lane.reservations.deliverThrough(ticket,front,Math.floor(mix*ticket.portions+1e-8),time)
+          const primary=ticket.portions-Number(!!lane.assistant)
+          const units=Math.floor(mix*primary+1e-8)
+          let delivered=lane.reservations.deliverThrough(ticket,front,units,time)
+          if(lane.assistant && secondMix>=1) {
+            delivered=lane.reservations.deliverThrough(ticket,front,1,time,1)
+            lane.secondTreats[0].visible=false
+          }
           front.bubble.dataset.remaining=String(ticket.portions-delivered)
-          lane.treats.forEach((treat,i)=>{ treat.visible=i>=delivered && i<ticket.portions })
+          lane.treats.forEach((treat,i)=>{ treat.visible=i>=units && i<primary })
           if(front.gift && delivered) {
             front.gift.visible=true
             front.gift.children.forEach((portion,i)=>{ portion.visible=i<delivered })
@@ -367,9 +422,11 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
           lane.departing.push(front)
           if(payment) {
             lane.served++
+            if(lane.assistant) lane.splitSales++
             lane.finished.push(time)
             hooks.completed(payment,x,GUEST_Z)
           }
+          releaseAssistant(lane)
           lane.ticket = null
           setStep(lane,'waiting')
         }
@@ -381,8 +438,9 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
         lane.step==='cook'||lane.step==='to-oven'?'Готовится':'Выдача'
       if(front.bubble.dataset.status!==status) front.bubble.dataset.status=status
     }
-    if(lane.step==='carry' || (lane.step==='handoff' && lane.timer===0)) updateTray(lane)
-    const shown = lane.tray.visible ? lane.treats.reduce((sum,treat)=>sum+Number(treat.visible),0) : 0
+    if(lane.step==='carry' || (lane.step==='handoff' && lane.timer===0)) updateTrays(lane)
+    const shown = (lane.tray.visible ? lane.treats.filter(treat=>treat.visible).length : 0) +
+      Number(lane.secondTray.visible && lane.secondTreats[0].visible)
     const state = lane.step+':'+shown
     if(lane.meter.dataset.serviceState!==state) lane.meter.dataset.serviceState = state
     lane.meter.hidden = lane.step!=='cook'
@@ -396,16 +454,21 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
     if (lane.dedicated && lane.born>=0) appearance(worker,lane.born)
   }
 
-  function updateTray(lane:Lane, guest?:Guest, transfer=0) {
-    operator(lane).grip.localToWorld(handStart.copy(trayOffset))
+  function updateTrays(lane:Lane,guest?:Guest,transfer=0,secondTransfer=0) {
+    updateTray(lane.tray,operator(lane),guest,transfer)
+    if(lane.assistant && lane.secondTray.visible) updateTray(lane.secondTray,lane.assistant.model,guest,secondTransfer)
+  }
+
+  function updateTray(tray:T.Group,worker:Person,guest?:Guest,transfer=0) {
+    worker.grip.localToWorld(handStart.copy(trayOffset))
     carried.copy(handStart)
     if(guest && transfer>0) {
       guest.model.grip.localToWorld(handEnd.copy(receivingOffset))
       carried.lerp(handEnd,transfer)
       carried.y += .19*Math.sin(Math.PI*transfer)
     }
-    lane.tray.position.copy(carried)
-    lane.tray.rotation.y=operator(lane).root.rotation.y
+    tray.position.copy(carried)
+    tray.rotation.y=worker.root.rotation.y
   }
 
   function appearance(model:Person,born:number) {
@@ -430,6 +493,8 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
         occupied:lane.reservations.occupied,
         teamReady:[...helpers,...cashiers].filter(worker=>worker.lane===id && worker.arrived).length,
         served:lane.served,
+        splitSales:lane.splitSales,
+        departing:lane.departing.length,
         perMinute:lane.finished.length,
         recoveries:lane.recoveries,
       }
@@ -437,6 +502,7 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
     tick(dt:number) {
       time += dt
       if(assignStationChefs(true)) setStaff(true)
+      if(staffUpdate!==undefined && !lanes.some(lane=>lane.assistant)) setStaff(staffUpdate)
       for(const lane of lanes) {
         if(lane.enabled) tickLane(lane,dt,lane.id===0 ? ownerLane===0 : lane.dedicated || ownerLane===lane.id)
       }
@@ -454,6 +520,7 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
         }
       }
       for(const assistant of helpers) {
+        if(lanes[assistant.lane].assistant===assistant) continue
         if(!assistant.arrived) {
           assistant.arrived=move(assistant.model,assistant.target,dt)
           appearance(assistant.model,assistant.born)

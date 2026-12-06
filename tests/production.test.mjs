@@ -139,7 +139,7 @@ test('fresh shift grows from a solo owner through staged equipment, demand and s
     const scene=new Scene()
     let payments=0
     const service=createService(scene,testNode(),state,{project(){},completed(){payments++}},0)
-    assert.equal(service.status(0).queue,1)
+    assert.equal(service.status(0).queue,0)
     assert.equal(service.status(1).queue,0)
     const advanceUntil=(condition, limit=900)=>{
       for(let elapsed=0;elapsed<limit && !condition();elapsed+=.05) {
@@ -195,6 +195,7 @@ test('fresh shift grows from a solo owner through staged equipment, demand and s
     },2400)
     assert.equal(claimRestaurantReward(state),goals.reward)
     assert.ok(stationIds.every(id=>service.status(id).served>0))
+    assert.ok(stationIds.some(id=>service.status(id).splitSales>0))
     assert.ok(stationIds.every(id=>service.status(id).recoveries===0))
     console.log('Fresh R01 completed in',Math.round(state.active),'active seconds;',state.orders,'orders')
   } finally {
@@ -214,4 +215,36 @@ test('completion requires the reserve and objectives and grants its reward once'
   const reopened=readProgress(JSON.stringify(state))
   assert.equal(reopened.coins,goals.reserve+goals.reward)
   assert.equal(claimRestaurantReward(reopened),0)
+})
+
+test('two carriers can only transfer their assigned batch, and payment waits for both', () => {
+  const state=readProgress('{"levels":[40,0,0]}')
+  const ticket=assignOrder(state,0,0,3,0,()=>.9)
+  const guest={}, lane=new StationReservations(0)
+  assert.ok(lane.begin(ticket,guest,0))
+  assert.ok(lane.advance(ticket,'to-oven',1))
+  assert.ok(lane.advance(ticket,'cook',2))
+  assert.ok(lane.advance(ticket,'carry',3,2))
+  assert.ok(lane.advance(ticket,'handoff',4))
+  assert.equal(lane.deliverThrough(ticket,guest,3,5,0),2)
+  assert.equal(lane.deliverThrough(ticket,guest,3,5,0),2)
+  assert.equal(lane.canSettle(ticket,guest,5),false)
+  assert.equal(lane.deliverThrough(ticket,guest,3,6,1),3)
+  assert.equal(lane.deliverThrough(ticket,guest,3,6,1),3)
+  assert.ok(lane.canSettle(ticket,guest,6))
+  assert.ok(completeOrder(state,ticket,0,6))
+  assert.equal(state.sold,3)
+  assert.equal(completeOrder(state,ticket,0,6),null)
+})
+
+test('crossing station MAX credits one reward and a loaded MAX does not pay again', () => {
+  const state=readProgress('{"journey":true,"levels":[99,0,0],"coins":100000}')
+  const cost=quote(state,0,1).cost
+  const result=buyStation(state,0,1)
+  assert.equal(result.maxReward,120)
+  assert.equal(state.coins,100000-cost+120)
+  const loaded=readProgress(JSON.stringify(state))
+  assert.equal(loaded.coins,state.coins)
+  assert.equal(buyStation(loaded,0,'max'),null)
+  assert.equal(loaded.coins,state.coins)
 })

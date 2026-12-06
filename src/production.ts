@@ -23,7 +23,7 @@ const leaseSeconds = 12
 // Each station owns its counter, oven, tray, and staff aisle. The front guest
 // remains reserved until the correct ticket is settled or explicitly recovered.
 export class StationReservations<Guest> {
-  private work: { ticket:Ticket; guest:Guest; phase:Exclude<WorkPhase,'waiting'>; until:number; prepared:number; reserved:number; delivered:number } | null = null
+  private work: { ticket:Ticket; guest:Guest; phase:Exclude<WorkPhase,'waiting'>; until:number; prepared:number; reserved:number; delivered:number; batches:[number,number]; transfers:[number,number] } | null = null
   private exiting:Guest|null = null
 
   constructor(station:Station) { this.station=station }
@@ -36,16 +36,17 @@ export class StationReservations<Guest> {
 
   begin(ticket:Ticket,guest:Guest,now:number) {
     if(this.work || this.crossing || ticket.station!==this.station || ticket.settled) return false
-    this.work = {ticket,guest,phase:'taking',until:now+leaseSeconds,prepared:0,reserved:0,delivered:0}
+    this.work = {ticket,guest,phase:'taking',until:now+leaseSeconds,prepared:0,reserved:0,delivered:0,batches:[ticket.portions,0],transfers:[0,0]}
     return true
   }
 
-  advance(ticket:Ticket,phase:Exclude<WorkPhase,'waiting'>,now:number) {
+  advance(ticket:Ticket,phase:Exclude<WorkPhase,'waiting'>,now:number, primary=ticket.portions) {
     const work = this.work
     if(!work || work.ticket!==ticket || now>=work.until || work.phase==='handoff' || transitions[work.phase]!==phase) return false
     if(phase==='carry') {
       work.prepared=ticket.portions
       work.reserved=ticket.portions
+      work.batches=[primary,ticket.portions-primary]
     }
     work.phase=phase
     work.until=now+leaseSeconds
@@ -59,13 +60,15 @@ export class StationReservations<Guest> {
     return interrupted
   }
 
-  deliverThrough(ticket:Ticket,guest:Guest,units:number,now:number) {
+  deliverThrough(ticket:Ticket,guest:Guest,units:number,now:number,carrier:0|1=0) {
     const work=this.work
     if(!work || work.ticket!==ticket || work.guest!==guest || work.phase!=='handoff' || now>=work.until) return 0
-    const target=Math.min(work.prepared,Math.floor(units))
-    if(target>work.delivered) {
-      work.reserved-=target-work.delivered
-      work.delivered=target
+    const target=Math.min(work.batches[carrier],Math.floor(units))
+    if(target>work.transfers[carrier]) {
+      const transferred=target-work.transfers[carrier]
+      work.reserved-=transferred
+      work.delivered+=transferred
+      work.transfers[carrier]=target
     }
     return work.delivered
   }
