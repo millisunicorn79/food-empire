@@ -258,18 +258,27 @@ for(const phase of ['cook','carry','staff'] as const) {
       ...base(150,[12,0,0]),journey:true,restaurantOpened:true,tutorialSkipped:true,
       orders:20,sold:20,cashiers:3,lifetime:100,paid:[20,0,0],nextTicket:21,
     })
+    await page.addInitScript(({key,phase})=>{
+      if(sessionStorage.getItem('qa-before-reload')) return
+      const observer=new MutationObserver(records=>{
+        const found=records.some(({target})=>{
+          const meter=target as HTMLElement
+          if(!meter.matches('.meter[data-station="'+(phase==='staff'?1:0)+'"]')) return false
+          return phase==='staff'?Number(meter.dataset.teamMoving)>0:meter.dataset.serviceState?.startsWith(phase+':')
+        })
+        if(!found) return
+        observer.disconnect()
+        addEventListener('pagehide',()=>{
+          sessionStorage.setItem('qa-before-reload',localStorage.getItem(key)!)
+          sessionStorage.setItem('qa-reload-phase',phase)
+        },{once:true})
+        location.reload()
+      })
+      observer.observe(document,{subtree:true,attributes:true,attributeFilter:['data-service-state','data-team-moving']})
+    },{key:key3,phase})
     await page.goto('/')
     if(phase==='staff') await page.locator('#vanilla-crate').click()
-    await page.waitForFunction(phase=>{
-      const meter=document.querySelector<HTMLElement>('.meter[data-station="'+(phase==='staff'?1:0)+'"]')
-      return phase==='staff'?Number(meter?.dataset.teamMoving)>0:meter?.dataset.serviceState?.startsWith(phase+':')
-    },phase,{timeout:55000})
-    await page.evaluate(key=>{
-      addEventListener('pagehide',()=>{
-        sessionStorage.setItem('qa-before-reload',localStorage.getItem(key)!)
-      },{once:true})
-    },key3)
-    await page.reload()
+    await expect.poll(()=>page.evaluate(()=>sessionStorage.getItem('qa-reload-phase')),{timeout:75000}).toBe(phase)
     await expect(page.locator('html')).toHaveAttribute('data-boot','ready')
     const before=await page.evaluate(()=>JSON.parse(sessionStorage.getItem('qa-before-reload')!))
     expect(before).toBeTruthy()
