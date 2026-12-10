@@ -1,3 +1,4 @@
+import { enableProfile, profileFrame, profiling } from './performance.ts'
 import * as T from 'three'
 import { buyGlobal, buyOwner, buyStation, buyTeam, checkpoint, claimRestaurantReward, globalOffer, grantOffline, incomePerMinute, LEGACY_KEY, levelCap, GROUP_MILESTONES, MILESTONES, nextRestaurant, ownerOffer, ownerUpgrades, portionOdds, PREVIOUS_KEY, preparationTime, quantities, quote, readProgress, restaurantProgress, restaurantTier, SAVE_KEY as ORIGINAL_SAVE_KEY, staffForStation, stationIds, stations, stationStats, team, teamOffer, unitPrice, type OwnerUpgrade, type Quantity, type Station, type TeamUpgrade } from './economy.ts'
 import { stationProjection } from './throughput.ts'
@@ -145,9 +146,16 @@ export function start() {
     vector.set(x,y,z).project(world.camera)
     return {x:(vector.x*.5+.5)*stageWidth,y:(.5-vector.y*.5)*stageHeight}
   }
+  const transforms=new WeakMap<HTMLElement,string>()
+  function transform(el:HTMLElement,value:string) {
+    if(transforms.get(el)===value) return
+    transforms.set(el,value)
+    el.style.transform=value
+  }
+
   function project(el:HTMLElement,x:number,y:number,z:number) {
     const point = screen(x,y,z)
-    el.style.transform = `translate3d(${point.x.toFixed(1)}px,${point.y.toFixed(1)}px,0) translate(-50%,-100%)`
+    transform(el,`translate3d(${point.x.toFixed(1)}px,${point.y.toFixed(1)}px,0) translate(-50%,-100%)`)
   }
   function positionStation() {
     if(selected===null) return
@@ -161,6 +169,13 @@ export function start() {
     balance.classList.remove('pulse')
     void balance.offsetWidth
     balance.classList.add('pulse')
+  }
+
+  const coinPool:HTMLElement[]=[]
+  const sparkPool:HTMLElement[]=[]
+  function releaseEffect(node:HTMLElement,pool:HTMLElement[]) {
+    node.remove()
+    if(pool.length<48) pool.push(node)
   }
 
   function flyCoins(amount:number,x:number,z:number,tip:number,perfect:boolean) {
@@ -177,7 +192,7 @@ export function start() {
     text.animate([{opacity:1,transform:'translate(-50%,0)'},{opacity:0,transform:'translate(-50%,-32px)'}],{duration:760,easing:'ease-out'}).finished.then(()=>text.remove(),()=>text.remove())
     if(motion<1) { flashBalance(); return }
     for(let i=0;i<5;i++) {
-      const spark = document.createElement('i')
+      const spark = coinPool.pop() ?? document.createElement('i')
       spark.className = 'coin coin-flight'
       spark.style.left = `${start.x}px`
       spark.style.top = `${start.y}px`
@@ -188,7 +203,7 @@ export function start() {
         {transform:`translate(${dx*.5+(i-2)*9}px,${dy*.54-37}px) scale(.96)`,opacity:1,offset:.65},
         {transform:`translate(${dx}px,${dy}px) scale(.55)`,opacity:.25},
       ],{delay:i*44,duration:660,easing:'cubic-bezier(.12,.54,.36,1)',fill:'both'})
-      animation.finished.then(()=>{ spark.remove(); if(i===4) flashBalance() },()=>spark.remove())
+      animation.finished.then(()=>{ releaseEffect(spark,coinPool); if(i===4) flashBalance() },()=>releaseEffect(spark,coinPool))
     }
   }
 
@@ -196,7 +211,7 @@ export function start() {
     if(motion<1) return
     const start = screen(LANE_X[id],DECK_Y+1.33,OVEN_Z)
     for(let i=0;i<12;i++) {
-      const piece = document.createElement('span')
+      const piece = sparkPool.pop() ?? document.createElement('span')
       piece.className = 'spark'
       piece.style.left = `${start.x}px`
       piece.style.top = `${start.y}px`
@@ -205,7 +220,7 @@ export function start() {
       const angle = i*Math.PI/6
       const range = 39+(i%3)*16
       const endX = Math.cos(angle)*range, endY = Math.sin(angle)*range-15
-      piece.animate([{opacity:1,transform:'scale(.4)'},{opacity:0,transform:`translate(${endX}px,${endY}px) rotate(${i*26}deg) scale(1.15)`}],{duration:560,easing:'ease-out'}).finished.then(()=>piece.remove(),()=>piece.remove())
+      piece.animate([{opacity:1,transform:'scale(.4)'},{opacity:0,transform:`translate(${endX}px,${endY}px) rotate(${i*26}deg) scale(1.15)`}],{duration:560,easing:'ease-out'}).finished.then(()=>releaseEffect(piece,sparkPool),()=>releaseEffect(piece,sparkPool))
     }
   }
 
@@ -658,11 +673,11 @@ export function start() {
   const display = () => {
     stageWidth = stage.clientWidth
     stageHeight = stage.clientHeight
-    service.project()
     const dockTop=document.querySelector('.dock')!.getBoundingClientRect().top
+    service.project()
     for(const id of stationIds) {
       const point=screen(LANE_X[id],DECK_Y+.33,OVEN_Z-1.10)
-      pins[id].style.transform=`translate3d(${point.x.toFixed(1)}px,${Math.min(point.y,dockTop-5).toFixed(1)}px,0) translate(-50%,-100%)`
+      transform(pins[id],`translate3d(${point.x.toFixed(1)}px,${Math.min(point.y,dockTop-5).toFixed(1)}px,0) translate(-50%,-100%)`)
       const status=service.productionAt(id) ?? service.status(id)
       world.setProduction(id,status.phase,status.progress,status.portionCount)
     }
@@ -684,7 +699,11 @@ export function start() {
     }
   })
   window.addEventListener('pagehide',()=>save(!document.hidden))
+  if(profiling) enableProfile(()=>({orders:progress.orders,active:progress.active,
+    phases:stationIds.map(id=>(service.productionAt(id) ?? service.status(id)).phase)}))
   function frame(now:number) {
+    const start=profiling?performance.now():0
+    let hud=false
     if(document.documentElement.dataset.boot==='error') return
     let elapsed = Math.max(0,Math.min(1,(now-previous)/1000))
     previous = now
@@ -710,7 +729,9 @@ export function start() {
         service.tick(dt)
       }
     }
+    const simulation=profiling?performance.now()-start:0
     if(Math.floor(progress.active)!==lastHudAt) {
+      hud=true
       lastHudAt=Math.floor(progress.active)
       refreshHud()
       syncDiagnostics()
@@ -719,7 +740,9 @@ export function start() {
       lastSaveAt=progress.active
       save()
     }
+    const renderStart=profiling?performance.now():0
     display()
+    if(profiling) profileFrame(now,simulation,performance.now()-renderStart,hud)
     requestAnimationFrame(frame)
   }
   display()

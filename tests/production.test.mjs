@@ -448,3 +448,31 @@ test('the four first-group perks change the actual demand and speed calculations
   assert.ok(guestInterval(state)<interval)
   assert.equal(buyGlobal(state),null)
 })
+
+test('configured operators from 1 through 15 each contribute to paid work',()=>{
+  const priorDocument=globalThis.document, priorRandom=Math.random
+  globalThis.document={createElement:testNode}
+  try {
+    for(const count of [1,2,3,5,10,15]) {
+      let seed=298
+      Math.random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/2**32)
+      const state=readProgress(null,null,null,true)
+      Object.assign(state,{restaurantOpened:true,levels:[25,25,25],traffic:4,global:4})
+      const service=createService(new Scene(),testNode(),state,{project(){},completed(){}},0,
+        {maxOperators:15,diagnosticOperators:count})
+      for(let i=0;i<10000 && !service.operatorSales().every(sales=>sales>=2);i++) {
+        state.active+=.06
+        service.tick(.06)
+      }
+      assert.equal(service.operatorSales().length,count)
+      assert.ok(service.operatorSales().every(sales=>sales>=2),JSON.stringify(service.operatorSales()))
+      assert.equal(state.coins,5+state.lifetime)
+      assert.ok(stationIds.every(id=>service.status(id).recoveries===0))
+      console.log('Operator scale',count,'sales per actor',service.operatorSales().join('/'))
+    }
+  } finally {
+    if(priorDocument===undefined) delete globalThis.document
+    else globalThis.document=priorDocument
+    Math.random=priorRandom
+  }
+})

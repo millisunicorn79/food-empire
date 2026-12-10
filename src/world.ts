@@ -1,7 +1,8 @@
+import { profileWorld, profiling } from './performance.ts'
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { StartupError } from './startup-error.ts'
-import { batchRigid, box, cylinder, donut, group, mesh, oval, sign } from './models.ts'
+import { bakedDonut, batchRigid, box, cylinder, donut, group, mesh, oval, sign } from './models.ts'
 import { stations, stationIds, type Station } from './economy.ts'
 import { COUNTER_Z, DECK_Y, LANE_X, OVEN_Z } from './routes.ts'
 import { createPier } from './pier.ts'
@@ -35,11 +36,24 @@ export function createWorld(host: HTMLElement) {
       .filter(Boolean).join('\n')
     shaderError = new Error(log || 'WebGL shader compilation failed')
   }
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5))
+  const nativeRatio=Math.min(window.devicePixelRatio || 1, 1.5)
+  const ratios=[nativeRatio,Math.min(nativeRatio,.85),Math.min(nativeRatio,.60),Math.min(nativeRatio,.45)]
+  let quality=0, windowStart=0, windowFrames=0, goodWindows=0
+  let frameNumber=0, shadowFrame=-2, shadowAt=-Infinity
+  renderer.setPixelRatio(nativeRatio)
   renderer.shadowMap.enabled = true
+  renderer.shadowMap.autoUpdate = false
   renderer.shadowMap.type = T.PCFShadowMap
   renderer.outputColorSpace = T.SRGBColorSpace
   host.append(renderer.domElement)
+  if(profiling) profileWorld(()=>{
+    const materials=new Set<T.Material>()
+    scene.traverseVisible(node=>{
+      if(node instanceof T.Mesh) for(const material of Array.isArray(node.material)?node.material:[node.material]) materials.add(material)
+    })
+    return {calls:renderer.info.render.calls,triangles:renderer.info.render.triangles,...renderer.info.memory,
+      materials:materials.size,pixelRatio:renderer.getPixelRatio()}
+  })
   const scene = new T.Scene()
   scene.background = new T.Color(0x86d8d6)
   scene.add(new T.HemisphereLight(0xfff8ea,0x8c9bbb,2.24))
@@ -94,9 +108,8 @@ export function createWorld(host: HTMLElement) {
     light.position.set(-.37,1.084,-.605)
     oven.add(light)
     const batch = [0,1,2].map(n=>[0xf2b65f,color].map(frosting=>{
-      const portion=donut(cooking,(n-1)*.142,.052,(n%2-.5)*.123,.059,frosting)
+      const portion=bakedDonut(cooking,(n-1)*.142,.052,(n%2-.5)*.123,.059,frosting,true)
       portion.rotation.x=-Math.PI/2
-      batchRigid(portion,true,true)
       return portion
     }))
     const steam = group(cooking)
@@ -201,6 +214,8 @@ export function createWorld(host: HTMLElement) {
       item.register.screen.visible=phase==='taking'||phase==='handoff'
     },
     render(time:number, motion:number) {
+      const now=performance.now()
+      const repaint=dirty
       if (!dirty && previousRender===time) return
       dirty = false
       previousRender = time
@@ -225,6 +240,30 @@ export function createWorld(host: HTMLElement) {
           bubble.position.y=.12+cycle*.40*motion
           bubble.scale.setScalar(.032*(1-cycle*.75))
         })
+      }
+      if(!windowStart || now-windowStart>5000) {
+        windowStart=now
+        windowFrames=0
+        goodWindows=0
+      }
+      windowFrames++
+      if(now-windowStart>=1600) {
+        const fps=1000*windowFrames/(now-windowStart)
+        const previousQuality=quality
+        if(fps<26 && quality<ratios.length-1) { quality++; goodWindows=0 }
+        else if(fps>52) {
+          goodWindows++
+          if(goodWindows>=4 && quality>0) { quality--; goodWindows=0 }
+        } else goodWindows=0
+        if(quality!==previousQuality && ratios[quality]!==renderer.getPixelRatio()) renderer.setPixelRatio(ratios[quality])
+        windowStart=now
+        windowFrames=0
+      }
+      frameNumber++
+      if(repaint || (now-shadowAt>=1000/24 && (quality===0 || frameNumber-shadowFrame>=2))) {
+        renderer.shadowMap.needsUpdate=true
+        shadowFrame=frameNumber
+        shadowAt=now
       }
       renderer.render(scene,camera)
     }

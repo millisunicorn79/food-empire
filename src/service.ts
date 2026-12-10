@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { assignOrder, buffs, completeOrder, guestInterval, portionsFor, preparationTime, registerDuration, stationCapacity, stationIds, staffForStation, stations, walkSpeed, type Progress, type Station, type Ticket } from './economy.ts'
-import { batchRigid, box, cylinder, donut, group } from './models.ts'
+import { bakedDonut, batchRigid, box, cylinder, group } from './models.ts'
 import { person, pose, VISITOR_VARIANTS, type Person, type Pose } from './characters.ts'
 import { productionStep, recipes, StationReservations, type WorkPhase } from './production.ts'
 import { advance, angleToward, DECK_Y, ENTRY_Z, GUEST_Z, LANE_X, QUEUE_GAP, SEPARATION, SERVICE_Z, STAFF_AISLE_Z, staffAisle, staffRoute, WORK_Z, type Point } from './routes.ts'
@@ -22,10 +22,11 @@ type Guest = {
   portions: number; active: boolean; turning: boolean; phase: number; approaching:boolean; beyondGate:boolean; street:boolean; pace:number
 }
 type Worker = { model: Person; lane: Station; born: number; target: Point; arrived: boolean; route: Point[]; utensil?: T.Group }
-type Lane = {
+type Operator = { worker:Person; utensil:T.Group; born:number }
+type Lane = Operator & {
   id: Station; x: number; enabled: boolean; dedicated: boolean; queue: Guest[]; departing: Guest[]
-  spawnIn: number; assistant:Worker|null; secondTray:T.Group; secondTreats:T.Group[]; splitSales:number; worker: Person; tray: T.Group; treats: T.Group[]; meter: HTMLDivElement
-  step: WorkPhase; timer: number; duration: number; ticket: Ticket | null; born: number; utensil: T.Group
+  spawnIn: number; assistant:Worker|null; secondTray:T.Group; secondTreats:T.Group[]; splitSales:number; tray: T.Group; treats: T.Group[]; meter: HTMLDivElement
+  step: WorkPhase; timer: number; duration: number; ticket: Ticket | null
   reservations: StationReservations<Guest>; finished: number[]; served: number; recoveries: number
 }
 
@@ -34,7 +35,10 @@ type Hooks = {
   streetEdge?: (z:number) => number
   completed: (reward: {amount:number;tip:number;perfect:boolean},x:number,z:number) => void
 }
-export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progress, hooks:Hooks, motion:number) {
+export const R01_STAFF={maxOperators:4}
+
+export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progress, hooks:Hooks, motion:number,
+  staffing:{maxOperators:number; diagnosticOperators?:number}=R01_STAFF) {
   let sequence = 0
   const guestPool: Guest[] = []
   let time = 0
@@ -70,9 +74,8 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
       const tray = group(scene)
       cylinder(tray,0xffe7b6,0,-.013,0,.235,.034,.18)
       const treats = Array.from({length:3},(_,i) => {
-        const treat = donut(tray,(i-1)*.111,.044,(i%2-.5)*.10,.066,stations[id].color)
+        const treat = bakedDonut(tray,(i-1)*.111,.044,(i%2-.5)*.10,.066,stations[id].color)
         treat.rotation.x = -Math.PI/2
-        batchRigid(treat,true)
         return treat
       })
       tray.visible=false
@@ -107,8 +110,7 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
       const gift = group(guest.model.grip,0,.012,.06)
       gift.rotation.x = -.62
       for(let i=0;i<3;i++) {
-        const portion = donut(gift,(i-1)*.11,.055*i,-.028*i,.075,stations[lane.id].color)
-        batchRigid(portion,true)
+        bakedDonut(gift,(i-1)*.11,.055*i,-.028*i,.075,stations[lane.id].color)
       }
       guest.gifts.set(lane.id,gift)
       guest.gift=gift
@@ -156,15 +158,32 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
     pose(model,time+phase,mode,motion,dt)
   }
   let ownerLane:Station=0
-  type Job={actor:Lane; machine:Lane; extra?:{actor:Lane; machine:Lane}}
+  type Job={actor:Operator; machine:Lane; extra?:{actor:Operator; machine:Lane}}
   const assignments=new Map<Station,Job>()
-  const poolSize=()=>Math.min(lanes.filter(lane=>lane.enabled).length,1+progress.chefs+buffs(progress.global).chefs)
+  const operators:Operator[]=[lanes[0]]
+  const servedByOperator=new Map<Operator,number>()
+  const lastAssigned=new Map<Operator,number>()
+  const requestedOperators=()=>Math.min(staffing.maxOperators,
+    staffing.diagnosticOperators ?? 1+progress.chefs+buffs(progress.global).chefs)
+
+  function updateOperators(animate:boolean) {
+    for(let index=operators.length;index<requestedOperators();index++) {
+      const station=lanes[index]
+      const worker=station?.worker ?? person(scene,index+1,'chef')
+      const actor={worker,utensil:station?.utensil ?? spatula(worker),born:animate?time:-1}
+      if(!station) worker.root.position.set(index%2===0?-4.47:4.47,DECK_Y,WORK_Z+Math.floor((index-3)/2)*.34)
+      worker.root.visible=true
+      worker.root.scale.setScalar(animate && motion?.15:1)
+      operators.push(actor)
+    }
+  }
   const operatorLane=(lane:Lane)=>progress.production ? assignments.get(lane.id)?.actor ?? lanes[0] : lane.dedicated ? lane : lanes[0]
   const operator = (lane:Lane) => operatorLane(lane).worker
   const toolFor = (lane:Lane) => operatorLane(lane).utensil
 
-  const availableActors=()=>lanes.slice(0,poolSize()).filter(actor=>
+  const availableActors=()=>operators.filter(actor=>
     ![...assignments.values()].some(job=>job.actor===actor || job.extra?.actor===actor))
+    .sort((a,b)=>(lastAssigned.get(a) ?? -1)-(lastAssigned.get(b) ?? -1))
   const availableMachines=()=>lanes.filter(machine=>machine.enabled &&
     ![...assignments.values()].some(job=>job.machine===machine || job.extra?.machine===machine))
 
@@ -181,6 +200,7 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
       pending.sort((a,b)=>Math.abs(a.x+CHEF_OFFSET-position.x)-Math.abs(b.x+CHEF_OFFSET-position.x))
       const task=pending.shift()!
       free.sort((a,b)=>Math.abs(a.x-task.x)-Math.abs(b.x-task.x))
+      lastAssigned.set(actor,time)
       assignments.set(task.id,{actor,machine:free.shift()!})
     }
   }
@@ -197,7 +217,8 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
     const active = stationIds.filter(id=>lanes[id].enabled)
     const prepSlots = [[.52,WORK_Z],[1.28,WORK_Z],[1.55,WORK_Z-.78]]
     const counterSlots = [[.54,-.84],[1.27,-.78],[1.55,.04]]
-    let drivers=type==='chefs' && progress.journey?(progress.production?Math.max(0,poolSize()-1):active.filter(id=>id!==0 && lanes[id].dedicated).length):0
+    if(type==='chefs' && progress.production) return []
+    let drivers=type==='chefs' && progress.journey?active.filter(id=>id!==0 && lanes[id].dedicated).length:0
     return active.flatMap(lane=>{
       const count=staffForStation(progress,lane,type)
       const reassigned=Math.min(count,drivers)
@@ -260,14 +281,7 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
       return
     }
     staffUpdate=undefined
-    if(progress.production) {
-      for(const actor of lanes.slice(1,poolSize())) {
-        if(actor.worker.root.visible) continue
-        actor.worker.root.visible=true
-        actor.born=animate?time:-1
-        actor.worker.root.scale.setScalar(animate && motion?.15:1)
-      }
-    }
+    if(progress.production) updateOperators(animate)
     assignTeam('chefs',animate)
     assignTeam('cashiers',animate)
   }
@@ -463,10 +477,11 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
         const portions=lane.ticket?.portions ?? 1
         const work={x:(job?.machine.x ?? x)+CHEF_OFFSET,z:WORK_Z}
         if(job && portions>1 && !job.extra) {
-          const actor=availableActors()[0], machine=availableMachines()[0]
+          const actor=availableActors()[0], machine=availableMachines()[0] ?? job.machine
           if(actor && machine) {
+            lastAssigned.set(actor,time)
             job.extra={actor,machine}
-            lane.assistant={model:actor.worker,lane:id,born:-1,target:{x:machine.x+CHEF_OFFSET,z:WORK_Z},
+            lane.assistant={model:actor.worker,lane:id,born:-1,target:{x:machine.x+(machine===job.machine ? .52 : CHEF_OFFSET),z:WORK_Z},
               arrived:false,route:[],utensil:actor.utensil}
           }
         }
@@ -558,6 +573,12 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
             hooks.completed(payment,x,GUEST_Z)
           }
           releaseAssistant(lane)
+          const job=assignments.get(id)
+          if(payment && job) {
+            for(const actor of job.extra?[job.actor,job.extra.actor]:[job.actor]) {
+              servedByOperator.set(actor,(servedByOperator.get(actor) ?? 0)+1)
+            }
+          }
           assignments.delete(id)
           lane.ticket = null
           setStep(lane,'waiting')
@@ -623,6 +644,7 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
 
   return {
     open, setStaff,
+    operatorSales:()=>operators.map(actor=>servedByOperator.get(actor) ?? 0),
     showOwner() { lanes[0].worker.root.visible=true },
     status(id:Station) {
       const lane=lanes[id]
@@ -650,7 +672,7 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
       for(const lane of lanes) {
         if(lane.enabled) tickLane(lane,dt,progress.production?assignments.has(lane.id):lane.id===0 ? ownerLane===0 : lane.dedicated || ownerLane===lane.id)
       }
-      if(progress.production) for(const actor of lanes.slice(0,poolSize())) {
+      if(progress.production) for(const actor of operators) {
         appearance(actor.worker,actor.born)
         if(![...assignments.values()].some(job=>job.actor===actor || job.extra?.actor===actor)) pose(actor.worker,time,'idle',motion,dt)
       }
@@ -702,10 +724,10 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
       for(const [taskId,job] of assignments) {
         const task=lanes[taskId]
         if(task.step!=='cook') continue
-        const extra=job.extra?.machine.id===id
+        const extra=job.extra?.machine.id===id && job.machine.id!==id
         if(job.machine.id!==id && !extra) continue
         return {phase:task.step,progress:Math.min(1,task.timer/task.duration),
-          portionCount:extra?1:(task.ticket?.portions ?? 0)-Number(!!job.extra)}
+          portionCount:extra?1:(task.ticket?.portions ?? 0)-Number(!!job.extra && job.extra.machine!==job.machine)}
       }
       const phase=lanes[id].step
       return {phase:phase==='cook'?'waiting':phase,progress:0,portionCount:0}

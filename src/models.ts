@@ -47,8 +47,9 @@ export function batchRigid(root:T.Object3D, nested = false, smooth = false) {
   if(nested) root.traverse(collect)
   else root.children.forEach(collect)
   if(pieces.length < 2) return
+  const preserveIndex=pieces.every(piece=>piece.geometry.index!==null)
   const geometries = pieces.map(piece => {
-    const geometry = piece.geometry.index ? piece.geometry.toNonIndexed() : piece.geometry.clone()
+    const geometry = !preserveIndex && piece.geometry.index ? piece.geometry.toNonIndexed() : piece.geometry.clone()
     geometry.applyMatrix4(new T.Matrix4().multiplyMatrices(inverse,piece.matrixWorld))
     const { r,g,b } = piece.material.color
     const colors = new Float32Array(geometry.attributes.position.count*3)
@@ -82,6 +83,23 @@ export function donut(p: T.Object3D, x: number, y: number, z: number, size: numb
     box(g,sprinkles[i%4],Math.cos(a)*radius,Math.sin(a)*radius,.402,.18,.042,.062).rotation.z = a + i
   }
   return g
+}
+
+const donutMeshes=new Map<string,T.Group>()
+
+export function bakedDonut(parent:T.Object3D,x:number,y:number,z:number,size:number,color:number,smooth=false) {
+  const key=color+':'+smooth
+  let template=donutMeshes.get(key)
+  if(!template) {
+    template=donut(new T.Group(),0,0,0,1,color)
+    batchRigid(template,true,smooth)
+    donutMeshes.set(key,template)
+  }
+  const instance=template.clone()
+  instance.position.set(x,y,z)
+  instance.scale.setScalar(size)
+  parent.add(instance)
+  return instance
 }
 
 export function sign(parent: T.Object3D, label: string, x: number, y: number, z: number, width: number, height: number) {
