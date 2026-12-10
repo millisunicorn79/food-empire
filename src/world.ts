@@ -93,12 +93,12 @@ export function createWorld(host: HTMLElement) {
     const light = new T.Mesh(new T.BoxGeometry(.61,.13,.025),new T.MeshBasicMaterial({color:0xffad5f}))
     light.position.set(-.37,1.084,-.605)
     oven.add(light)
-    const batch = [0,1,2].map(n=>{
-      const dough=donut(cooking,(n-1)*.142,.052,(n%2-.5)*.123,.059,0xf2b65f)
-      dough.rotation.x=-Math.PI/2
-      batchRigid(dough,true,true)
-      return dough
-    })
+    const batch = [0,1,2].map(n=>[0xf2b65f,color].map(frosting=>{
+      const portion=donut(cooking,(n-1)*.142,.052,(n%2-.5)*.123,.059,frosting)
+      portion.rotation.x=-Math.PI/2
+      batchRigid(portion,true,true)
+      return portion
+    }))
     const steam = group(cooking)
     const bubbles=[0,1,2].map(n=>oval(steam,0xffe6c6,(n-1)*.14,.12,.02,.031,.052,.025))
     cooking.visible=false
@@ -193,9 +193,10 @@ export function createWorld(host: HTMLElement) {
       item.stage=productionStep(progress)
       item.light.visible=item.cooking.visible && item.stage===1
       item.steam.visible=item.light.visible
-      item.batch.forEach((portion,index)=>{
-        portion.visible=index<portions
-        portion.scale.setScalar(item.stage===0?.043:.059)
+      if(item.cooking.visible) item.batch.forEach(([dough,glazed],index)=>{
+        dough.visible=index<portions && item.stage<2
+        dough.scale.setScalar(item.stage===0?.043:.059)
+        glazed.visible=index<portions && item.stage===2
       })
       item.register.screen.visible=phase==='taking'||phase==='handoff'
     },
