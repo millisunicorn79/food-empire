@@ -259,7 +259,12 @@ for(const phase of ['cook','carry','staff'] as const) {
       orders:20,sold:20,cashiers:3,lifetime:100,paid:[20,0,0],nextTicket:21,
     })
     await page.addInitScript(({key,phase})=>{
-      if(sessionStorage.getItem('qa-before-reload')) return
+      if(sessionStorage.getItem('qa-before-reload')) {
+        addEventListener('DOMContentLoaded',()=>{
+          document.documentElement.dataset.qaReloadPhase=sessionStorage.getItem('qa-reload-phase') ?? ''
+        },{once:true})
+        return
+      }
       const observer=new MutationObserver(records=>{
         const found=records.some(({target})=>{
           const meter=target as HTMLElement
@@ -278,7 +283,7 @@ for(const phase of ['cook','carry','staff'] as const) {
     },{key:key3,phase})
     await page.goto('/')
     if(phase==='staff') await page.locator('#vanilla-crate').click()
-    await expect.poll(()=>page.evaluate(()=>sessionStorage.getItem('qa-reload-phase')),{timeout:75000}).toBe(phase)
+    await expect(page.locator('html')).toHaveAttribute('data-qa-reload-phase',phase,{timeout:75000})
     await expect(page.locator('html')).toHaveAttribute('data-boot','ready')
     const before=await page.evaluate(()=>JSON.parse(sessionStorage.getItem('qa-before-reload')!))
     expect(before).toBeTruthy()
