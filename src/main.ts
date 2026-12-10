@@ -203,7 +203,7 @@ export function start() {
   const service = createService(world.scene,markers,progress,{
     project,
     streetEdge() {
-      return -Math.max(8.5,world.camera.right*(1+90/Math.max(stageWidth,1)))
+      return Math.max(8.5,world.camera.right*(1+90/Math.max(stageWidth,1)))
     },
     completed(reward,x,z) {
       save()

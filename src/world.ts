@@ -59,8 +59,8 @@ export function createWorld(host: HTMLElement) {
     const { clientWidth:w,clientHeight:h } = host
     if (!w || !h) return
     const aspect = w/h
-    const target = new T.Vector3(0, .35, .7)
-    const elevation = T.MathUtils.degToRad(80)
+    const target = new T.Vector3(0, .35, 3.25)
+    const elevation = T.MathUtils.degToRad(52)
     camera.position.set(target.x, target.y+25*Math.sin(elevation), target.z-25*Math.cos(elevation))
     camera.lookAt(target)
     const scale = zoomed ? .92 : 1

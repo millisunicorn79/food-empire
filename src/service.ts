@@ -12,7 +12,8 @@ const WALK_SPEED = 2.85
 const GATE_Z = ENTRY_Z+.76
 const ARRIVAL_STREET_Z = 7.78
 const DEPARTURE_STREET_Z = 10.1
-const STREET_EDGE = -8.5
+const DEPARTURE_MERGE_Z = DEPARTURE_STREET_Z-SEPARATION
+const STREET_EDGE = 8.5
 const BUBBLE_HEIGHT = 1.76
 const CELEBRATION_TIME = .36
 const PAYMENT_TIME = .12
@@ -302,13 +303,17 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
       // Retain the unpaid ticket and its agreed price and portions on retry.
     }
     const positions = [...lane.queue,...lane.departing].map(guest=>guest.model.root.position)
-    const departing:Point[]=[]
+    const outbound:Point[]=[]
+    const mergingExits:Point[]=[]
     const crossings:Point[]=[]
     const walking:Point[]=[]
     for(const lane of lanes) {
       for(const guest of lane.departing) {
         const position=guest.model.root.position
-        departing.push(position)
+        if(guest.beyondGate) outbound.push(position)
+        else if(guest.turning && position.z>DEPARTURE_MERGE_Z+.01) {
+          mergingExits.push({x:position.x,z:DEPARTURE_STREET_Z})
+        }
         // Give the outgoing guest priority through the junction with the arrival path.
         if(guest.turning && !guest.beyondGate &&
             position.z>=ARRIVAL_STREET_Z-SEPARATION*2 && position.z<=ARRIVAL_STREET_Z+SEPARATION) {
@@ -332,12 +337,17 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
       const exitX=Math.min(x+OUT_OFFSET,3.77)
       const target = !guest.turning ? {x:exitX,z:GUEST_Z}
         : !guest.beyondGate ? {x:exitX,z:DEPARTURE_STREET_Z}
-        : {x:hooks.streetEdge?.(DEPARTURE_STREET_Z) ?? STREET_EDGE,z:DEPARTURE_STREET_Z}
-      const arrived = move(guest.model,target,dt,'leave',guest.beyondGate?departing:positions,guest.phase,guest.pace)
+        : {x:-(hooks.streetEdge?.(DEPARTURE_STREET_Z) ?? STREET_EDGE),z:DEPARTURE_STREET_Z}
+      const merging=guest.turning && !guest.beyondGate
+      if(merging && root.position.z<DEPARTURE_MERGE_Z+.01 &&
+         outbound.some(other=>other.x>exitX-SEPARATION && other.x<exitX+SEPARATION*2)) target.z=DEPARTURE_MERGE_Z
+      const ahead=guest.beyondGate?[...outbound,...mergingExits]:merging?
+        lane.departing.filter(other=>other.turning && !other.beyondGate).map(other=>other.model.root.position):positions
+      const arrived = move(guest.model,target,dt,'leave',ahead,guest.phase,guest.pace)
       root.position.y=DECK_Y*(1-T.MathUtils.smoothstep(root.position.z,GATE_Z, GATE_Z+.5))
       if(!arrived) continue
       if(!guest.turning) { guest.turning=true; lane.reservations.clearCrossing(guest); continue }
-      if(!guest.beyondGate) { guest.beyondGate=true; continue }
+      if(!guest.beyondGate) { if(target.z===DEPARTURE_STREET_Z) guest.beyondGate=true; continue }
       root.visible=false
       guest.active=false
     }
@@ -349,7 +359,7 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
       const entrance= x+GUEST_OFFSET
       if(guest.approaching) {
         const target = guest.street ? {x:entrance,z:ARRIVAL_STREET_Z} : {x:entrance,z:GATE_Z}
-        if(move(guest.model,target,dt,'walk',guest.street?[...walking,...departing,...crossings]:[...walking,...departing],guest.phase,guest.pace)) {
+        if(move(guest.model,target,dt,'walk',guest.street?[...walking,...crossings]:walking,guest.phase,guest.pace)) {
           if(guest.street) guest.street=false
           else guest.approaching=false
         }

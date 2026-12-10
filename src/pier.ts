@@ -2,7 +2,7 @@ import * as T from 'three'
 import { batchRigid, box, cylinder, donut, group, oval, sign, stone } from './models.ts'
 import { DECK_Y, ENTRY_Z, GUEST_Z, LANE_X, QUEUE_GAP, QUEUE_LIMIT } from './routes.ts'
 
-const shoreX = 3.82
+const shoreZ = 11.65
 const deckWidth = 9.84
 const deckDepth = 11.5
 const deckCenter = 1.15
@@ -20,7 +20,7 @@ const greens = [0x49845d, 0x619c67, 0x86b46a, 0xafca75]
 export function createPier(scene: T.Scene) {
   const scenery = group(scene)
   const water = new T.Mesh(new T.PlaneGeometry(90, 90), new T.ShaderMaterial({
-    uniforms: { time: { value: 0 }, shore: { value: shoreX } },
+    uniforms: { time: { value: 0 }, shore: { value: shoreZ } },
     vertexShader: `
       varying vec2 world;
       void main() {
@@ -33,8 +33,8 @@ export function createPier(scene: T.Scene) {
       uniform float time;
       uniform float shore;
       void main() {
-        float nearest = shore + .10 * sin(world.y * .75);
-        float depth = max(0., world.x - nearest);
+        float nearest = shore + .10 * sin(world.x * .75);
+        float depth = max(0., world.y - nearest);
         vec3 blue = mix(vec3(.20,.64,.59), vec3(.035,.31,.40), smoothstep(.1,10.,depth));
         float waves = sin(world.y * 3.6 + sin(world.x * .9) * 2.2 - time * 1.1);
         float shimmer = smoothstep(.83,1.,waves) * smoothstep(.07,.84,sin(world.x * 2.4 - world.y * .68 - time * .48));
@@ -47,12 +47,14 @@ export function createPier(scene: T.Scene) {
   water.position.y = -.47
   scene.add(water)
 
-  box(scenery, palette.sand, shoreX - 20, -.31, 0, 40, .28, 72)
-  box(scenery, palette.grass, shoreX - 20.48, -.10, 0, 40, .17, 72)
+  box(scenery, palette.sand, 0, -.31, shoreZ - 20, 72, .28, 40)
+  box(scenery, palette.grass, 0, -.10, 5.95 - 20, 72, .17, 40)
+  box(scenery, palette.stone, 0, -.11, 8.86, 72, .22, 4.65)
   for (let i = 0; i < 80; i++) {
-    const z = (i - 39.5) * .55
-    const edge = shoreX + Math.sin(z * .75) * .1
-    box(scenery, i % 3 === 0 ? 0xdfbb87 : palette.stone, edge - .19, -.19, z, .43, .23, .53)
+    const x = (i - 39.5) * .59
+    const edge = shoreZ + Math.sin(x * .75) * .1
+    box(scenery, i % 3 === 0 ? 0xdfbb87 : palette.stone, x, -.19, edge - .19, .57, .23, .43)
+    box(scenery, i % 3 === 0 ? 0xe9cea0 : 0xe4c99c, x, .003, 8.96, .57, .008, .053)
   }
 
   box(scenery, palette.wood, 0, -.01, deckCenter, deckWidth, .30, deckDepth)
@@ -103,19 +105,19 @@ export function createPier(scene: T.Scene) {
     tile.rotation.z = i * .06
   }
 
-  for (const z of [-6.4, -2.95, 1.4, 5.4, 9.0, 13.2]) {
+  for (const z of [-6.4, -2.95, 1.4, 5.4]) {
     addTree(scenery, -6.12 - Math.cos(z) * .63, z, .92 + Math.sin(z) * .13)
   }
-  for (const z of [-4.3, -.9, 2.75, 6.6]) {
+  for (const z of [-4.3, -.9, 2.75, 5.75]) {
     addLamp(scenery, -5.31, z)
     addPlanter(scenery, -5.39, z + .68)
   }
-  for (const z of [-10.2, -7.1, 8.6, 11.9]) {
-    addPlanter(scenery, -3.76 + Math.cos(z) * .75, z)
+  for (const z of [-10.2, -7.1, 3.6, 5.35]) {
+    addPlanter(scenery, -5.84 + Math.cos(z) * .44, z)
     addPlanter(scenery, -7.8, z + .91)
   }
   for (let i = 0; i < 37; i++) {
-    const z = (i - 18) * .72
+    const z = -8.7 + i * .38
     for (const x of [-9.2, -6.1]) {
       const sway = Math.sin(i * 2.39) * .45
       stone(scenery, greens[i % greens.length], x + sway, .12, z, .26, .21, .22)
@@ -124,14 +126,15 @@ export function createPier(scene: T.Scene) {
   }
 
   // Floating markers and a moored wooden skiff provide motion and scale.
-  const floats = [[6.2, -4.85], [8.6, 1.68], [6.9, 7.83]].map(([x,z]) => {
+  const floats = [[-4.8, 14.2], [1.68, 16.8], [7.83, 14.9]].map(([x,z]) => {
     const buoy = group(scene, x, -.47, z)
     cylinder(buoy, palette.coral, 0, .14, 0, .22, .36, .22)
     cylinder(buoy, palette.cream, 0, .19, 0, .226, .079, .226)
     cylinder(buoy, palette.mint, 0, .37, 0, .074, .13, .074)
     return buoy
   })
-  const skiff = group(scene, 6.66, -.40, -1.35)
+  const skiff = group(scene, -1.6, -.40, 13.85)
+  skiff.rotation.y = Math.PI / 2
   oval(skiff, palette.mint, 0, .12, 0, .51, .25, 1.25)
   oval(skiff, palette.cream, 0, .245, 0, .46, .10, 1.19)
   oval(skiff, palette.wood, 0, .31, 0, .36, .034, .95)
