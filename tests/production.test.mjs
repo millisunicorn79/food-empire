@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Scene } from 'three'
-import { assignOrder, buyGlobal, buyOwner, buyStation, buyTeam, claimRestaurantReward, completionGoals, globalOffer, ownerOffer, stationCapacity, teamOffer, walkSpeed, completeOrder, quantities, quote, readProgress, stationIds, upgradeCost } from '../src/economy.ts'
+import { assignOrder, buyGlobal, buyOwner, buyStation, buyTeam, claimRestaurantReward, completionGoals, guestInterval, preparationTime, globalOffer, ownerOffer, stationCapacity, teamOffer, walkSpeed, completeOrder, quantities, quote, readProgress, stationIds, upgradeCost } from '../src/economy.ts'
 import { StationReservations } from '../src/production.ts'
 import { createService } from '../src/service.ts'
 import { advance, staffRoute } from '../src/routes.ts'
@@ -425,4 +425,26 @@ test('shared dispatcher serves all positions under load without duplicating port
     else globalThis.document=old
     Math.random=random
   }
+})
+
+test('the four first-group perks change the actual demand and speed calculations',()=>{
+  const state=readProgress(null,null,null,true)
+  Object.assign(state,{levels:[4,0,0],coins:300})
+  const slots=stationCapacity(state,0)
+  assert.ok(buyGlobal(state))
+  assert.equal(stationCapacity(state,0),slots+1)
+  assert.equal(buyGlobal(state),null)
+  state.levels[1]=4
+  const cook=preparationTime(state,4,0,1)
+  assert.ok(buyGlobal(state))
+  assert.ok(preparationTime(state,4,0,1)<cook)
+  const speed=walkSpeed(state,0)
+  assert.ok(buyGlobal(state))
+  assert.ok(walkSpeed(state,0)>speed)
+  assert.equal(buyGlobal(state),null)
+  state.levels[2]=4
+  const interval=guestInterval(state)
+  assert.ok(buyGlobal(state))
+  assert.ok(guestInterval(state)<interval)
+  assert.equal(buyGlobal(state),null)
 })

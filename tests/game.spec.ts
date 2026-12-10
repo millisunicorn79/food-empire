@@ -303,7 +303,7 @@ for(const phase of ['cook','carry','staff'] as const) {
 }
 
 test('shared production upgrades all open modules and preserves legacy progress in a separate profile',async({page})=>{
-  const legacy={...base(321,[70,30,12]),chefs:2,rewardClaimed:true}
+  const legacy={...base(321,[70,30,12]),chefs:2,rewardClaimed:true,restaurantOpened:false}
   await seed(page,key3,legacy)
   await page.goto('/')
   await expect(page.locator('html')).toHaveAttribute('data-boot','ready')
