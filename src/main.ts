@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { buyGlobal, buyOwner, buyStation, buyTeam, checkpoint, claimRestaurantReward, globalOffer, grantOffline, incomePerMinute, LEGACY_KEY, MAX_LEVEL, MILESTONES, nextRestaurant, ownerOffer, ownerUpgrades, portionOdds, PREVIOUS_KEY, preparationTime, quantities, quote, readProgress, restaurantProgress, restaurantTier, SAVE_KEY, staffForStation, stationIds, stations, stationStats, team, teamOffer, unitPrice, type OwnerUpgrade, type Quantity, type Station, type TeamUpgrade } from './economy.ts'
+import { buyGlobal, buyOwner, buyStation, buyTeam, checkpoint, claimRestaurantReward, globalOffer, grantOffline, incomePerMinute, LEGACY_KEY, levelCap, GROUP_MILESTONES, MILESTONES, nextRestaurant, ownerOffer, ownerUpgrades, portionOdds, PREVIOUS_KEY, preparationTime, quantities, quote, readProgress, restaurantProgress, restaurantTier, SAVE_KEY as ORIGINAL_SAVE_KEY, staffForStation, stationIds, stations, stationStats, team, teamOffer, unitPrice, type OwnerUpgrade, type Quantity, type Station, type TeamUpgrade } from './economy.ts'
 import { stationProjection } from './throughput.ts'
 import { createAudio } from './audio.ts'
 import { finaleMarkup, goal, money, offlineMarkup, perkMarkup, tierNames, tutorialTarget } from './progression.ts'
@@ -26,9 +26,17 @@ let messageTimer = 0
 function load(key:string) {
   try { return localStorage.getItem(key) } catch { return null }
 }
+const isolatedKitchen=new URLSearchParams(location.search).get('kitchen')==='shared'
+const SAVE_KEY=isolatedKitchen?'food-empire.r01-shared.v1':ORIGINAL_SAVE_KEY
 let lastSaved=load(SAVE_KEY)
 let stale=false
-const progress = readProgress(lastSaved,load(PREVIOUS_KEY),load(LEGACY_KEY))
+const previous=isolatedKitchen?null:load(PREVIOUS_KEY)
+const legacy=isolatedKitchen?null:load(LEGACY_KEY)
+const progress = readProgress(lastSaved,previous,legacy,true)
+const source=lastSaved ?? previous ?? legacy
+if(!isolatedKitchen && !progress.production && source!==null && load('food-empire.spec8.backup')===null) {
+  try { localStorage.setItem('food-empire.spec8.backup',source) } catch { /* Continue using the compatible slot. */ }
+}
 const audio = createAudio(()=>progress.sound)
 function slotIsCurrent() {
   if(!stale && load(SAVE_KEY)===lastSaved) return true
@@ -94,10 +102,11 @@ export function start() {
     const offer=quote(progress,id,quantity)
     const active=document.activeElement as HTMLElement|null
     const focusTarget=stationCard.contains(active)?active?.dataset.focus:undefined
-    stationCard.innerHTML=`<header><span class="food-icon"><img src="/donut.svg" alt=""></span><div><strong>${stations[id].title}</strong><small>${stations[id].subtitle}</small></div>
-      <span class="station-ring" style="--level:${level}%" aria-label="Уровень ${level} из 100">${level}</span>
+    stationCard.innerHTML=`<header><span class="food-icon"><img src="/donut.svg" alt=""></span><div><strong>${progress.production?'Пончики':stations[id].title}</strong><small>${progress.production?'Общий уровень группы':stations[id].subtitle}</small></div>
+      <span class="station-ring" style="--level:${level/levelCap(progress)*100}%" aria-label="Уровень ${level} из ${levelCap(progress)}">${level}</span>
       <button type="button" class="icon-button" data-focus="close" aria-label="Закрыть карточку">${icon('close')}</button></header>
       <div class="station-stats" data-local-details>${comparisonText(id,offer)}</div>
+      ${progress.production?statMarkup(level):''}
       <p class="forecast" data-local-forecast>${forecastText(id,offer)}</p>
       <div class="quantity" aria-label="Количество уровней">${quantities.map(value=>`<button type="button" data-local-qty="${value}" data-focus="qty-${value}" aria-pressed="${quantity===value}">${value==='max'?'MAX':'×'+value}</button>`).join('')}</div>
       <button class="buy wide-buy" type="button" data-local-buy data-focus="buy" ${offer.affordable?'':'disabled'}><span data-local-label>${offerLabel(id,offer)}</span> · ${coin}<span data-local-cost>${buyLabel(id,offer)}</span></button>`
@@ -238,7 +247,7 @@ export function start() {
   const action = (id:Station) => {
     if(!slotIsCurrent() || unpacking.has(id)) return
     const opening = progress.levels[id]===0
-    const oldTier = stationStats(progress.levels[id]).tier
+    const oldTier = stationStats(progress.levels[id],progress).tier
     const oldStage = restaurantTier(progress)
     const purchased = buyStation(progress,id,quantity)
     if(!purchased) return
@@ -246,8 +255,8 @@ export function start() {
       world.setStation(id,true,time)
       unpacking.set(id,{start:time,particles:false})
     }
-    const tier = stationStats(purchased.target).tier
-    world.setTier(id,tier,time)
+    const tier = stationStats(purchased.target,progress).tier
+    for(const slot of stationIds) if(slot===id || (!opening && progress.production && progress.levels[slot])) world.setTier(slot,tier,time)
     save()
     update(true)
     if(!opening) burst(id)
@@ -261,7 +270,7 @@ export function start() {
 
   for(const id of stationIds) {
     world.setStation(id,progress.levels[id]>0)
-    world.setTier(id,stationStats(progress.levels[id]).tier)
+    world.setTier(id,stationStats(progress.levels[id],progress).tier)
     const button = document.createElement('button')
     button.type = 'button'
     button.className = 'station-pin'
@@ -286,7 +295,7 @@ export function start() {
   })
 
   function buyLabel(id:Station, offer:ReturnType<typeof quote>) {
-    if(progress.levels[id]>=MAX_LEVEL) return 'MAX'
+    if(progress.levels[id]>=levelCap(progress)) return 'MAX'
     if(progress.levels[id]===0) return format(offer.cost)
     if(offer.count===0) return format(quote(progress,id,1).cost)
     return format(offer.cost)
@@ -311,10 +320,10 @@ export function start() {
       const offer = quote(progress,id,quantity)
       const button = pins[id]
       button.disabled = unpacking.has(id) || (!level && !offer.affordable)
-      const glyph = level===0?'lock':level===MAX_LEVEL?'check':'up'
+      const glyph = level===0?'lock':level===levelCap(progress)?'check':'up'
       button.querySelector('.pin-icon')!.innerHTML = icon(glyph)
       const shownCost = offer.count===0 ? quote(progress,id,1).cost : offer.cost
-      button.querySelector('.pin-cost')!.innerHTML = level===MAX_LEVEL?'MAX':!level && !shownCost?'Бесплатно':coin+(shownCost<10000?format(shownCost):brief.format(shownCost))
+      button.querySelector('.pin-cost')!.innerHTML = level===levelCap(progress)?'MAX':!level && !shownCost?'Бесплатно':coin+(shownCost<10000?format(shownCost):brief.format(shownCost))
       button.setAttribute('aria-label',`${level===0?'Открыть':'Улучшить'} «${stations[id].title}» · ${buyLabel(id,offer)} монет`)
       button.classList.toggle('locked',level===0)
       button.title = level===0 && progress.orders<offer.orders ? `${progress.orders} / ${offer.orders} заказов` : button.getAttribute('aria-label')!
@@ -365,7 +374,7 @@ export function start() {
 
   function offerLabel(id:Station, offer:ReturnType<typeof quote>) {
     const level = progress.levels[id]
-    return level===0?'Открыть':level===MAX_LEVEL?'Максимум':offer.count>1?`+${offer.count} ур.`:'Улучшить'
+    return level===0?'Открыть':level===levelCap(progress)?'Максимум':offer.count>1?`+${offer.count} ур.`:'Улучшить'
   }
 
   function syncPanelOffers() {
@@ -406,7 +415,7 @@ export function start() {
   }
   function forecastText(id:Station, offer:ReturnType<typeof quote>) {
     const current = stationProjection(progress,id)
-    if(progress.levels[id]===MAX_LEVEL) return `Оценка: ${money(current)} монет/мин`
+    if(progress.levels[id]===levelCap(progress)) return `Оценка: ${money(current)} монет/мин`
     const target = offer.target
     return `Оценка: ${money(current)} → ${money(stationProjection(progress,id,target))} монет/мин`
   }
@@ -445,6 +454,7 @@ export function start() {
     const target=offer.target
     const preview: ReturnType<typeof readProgress>={...progress,levels:[...progress.levels]}
     preview.levels[id]=target
+    if(progress.production) for(const slot of stationIds) if(preview.levels[slot]) preview.levels[slot]=target
     const pair = (current:string,after:string) => current===after?after:`${current} → ${after}`
     const seconds = (state:typeof progress, value:number) =>
       value ? statNumber.format(preparationTime(state,value,staffForStation(state,id,'chefs'),1,id)) : '—'
@@ -460,10 +470,11 @@ export function start() {
   }
 
   function statMarkup(level:number) {
-    const next = MILESTONES.find(milestone=>milestone>level)
+    const milestones=progress.production?GROUP_MILESTONES:MILESTONES
+    const next = milestones.find(milestone=>milestone>level)
     const odds = portionOdds(progress,level)
     const order = odds.three>0?'1–3':odds.two>0?'1–2':'1'
-    return `<div class="checkpoints" aria-label="Контрольные уровни станции">${MILESTONES.map(m=>`<span class="${level>=m?'hit':''} ${next===m?'next':''}">${m}</span>`).join('')}<span>${order} порц.</span></div>`
+    return `<div class="checkpoints" aria-label="Контрольные уровни станции">${milestones.map(m=>`<span class="${level>=m?'hit':''} ${next===m?'next':''}">${m}</span>`).join('')}<span>${order} порц.</span></div>`
   }
 
   function renderPanel() {
@@ -486,8 +497,8 @@ export function start() {
           const label = offerLabel(id,offer)
           return `<article class="card station-card" data-flavor="${id}" data-recipe="${recipes[id].id}">
             <span class="food-icon"><img src="/donut.svg" alt=""></span>
-            <div class="card-main"><strong>${stations[id].title}</strong><small>${level>0?`Уровень <b id="level-${id}">${level}</b> / 100 · ${tierNames[stationStats(level).tier]}`:stations[id].subtitle}</small><small>${level>0?stations[id].subtitle:''}</small><div class="station-stats" id="station-comparison-${id}">${comparisonText(id,offer)}</div>${stats}<p id="forecast-${id}" class="forecast">${forecastText(id,offer)}</p><p id="station-flow-${id}" class="station-flow"></p></div>
-            <button id="buy-${id}" data-buy="${id}" class="buy" ${offer.affordable && !unpacking.has(id)?'':'disabled'}><span>${label}</span>${level===MAX_LEVEL?icon('check'):`<span>${coin}<b class="offer-cost">${buyLabel(id,offer)}</b></span>`}</button></article>`
+            <div class="card-main"><strong>${stations[id].title}</strong><small>${level>0?`Уровень <b id="level-${id}">${level}</b> / ${levelCap(progress)} · ${tierNames[stationStats(level,progress).tier]}`:stations[id].subtitle}</small><small>${level>0?stations[id].subtitle:''}</small><div class="station-stats" id="station-comparison-${id}">${comparisonText(id,offer)}</div>${stats}<p id="forecast-${id}" class="forecast">${forecastText(id,offer)}</p><p id="station-flow-${id}" class="station-flow"></p></div>
+            <button id="buy-${id}" data-buy="${id}" class="buy" ${offer.affordable && !unpacking.has(id)?'':'disabled'}><span>${label}</span>${level===levelCap(progress)?icon('check'):`<span>${coin}<b class="offer-cost">${buyLabel(id,offer)}</b></span>`}</button></article>`
         }).join('')}</div>`
       syncDiagnostics()
     } else if (panel==='team') {
@@ -652,7 +663,7 @@ export function start() {
     for(const id of stationIds) {
       const point=screen(LANE_X[id],DECK_Y+.33,OVEN_Z-1.10)
       pins[id].style.transform=`translate3d(${point.x.toFixed(1)}px,${Math.min(point.y,dockTop-5).toFixed(1)}px,0) translate(-50%,-100%)`
-      const status=service.status(id)
+      const status=service.productionAt(id) ?? service.status(id)
       world.setProduction(id,status.phase,status.progress,status.portionCount)
     }
     positionStation()

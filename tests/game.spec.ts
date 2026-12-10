@@ -301,3 +301,37 @@ for(const phase of ['cook','carry','staff'] as const) {
     expect(settled.paid.some((ticket:number,id:number)=>ticket>before.paid[id])).toBe(true)
   })
 }
+
+test('shared production upgrades all open modules and preserves legacy progress in a separate profile',async({page})=>{
+  const legacy={...base(321,[70,30,12]),chefs:2,rewardClaimed:true}
+  await seed(page,key3,legacy)
+  await page.goto('/')
+  await expect(page.locator('html')).toHaveAttribute('data-boot','ready')
+  expect(await data(page)).toMatchObject(legacy)
+  expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('food-empire.spec8.backup')!))).toEqual(legacy)
+  await page.goto('/?kitchen=shared')
+  await expect(page.locator('#open-restaurant')).toBeVisible()
+  expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('food-empire.r01-shared.v1')!))).toMatchObject({
+    production:'shared-v1',restaurantOpened:false,levels:[0,0,0],coins:5,
+  })
+  expect(await data(page)).toMatchObject(legacy)
+})
+
+test('a group upgrade from the second oven keeps the group card open',async({page})=>{
+  await seed(page,key3,{
+    ...base(100,[4,4,0]),journey:true,production:'shared-v1',restaurantOpened:true,tutorialSkipped:true,
+    orders:5,sold:6,chefs:1,global:1,
+  })
+  await page.goto('/')
+  await page.locator('#vanilla-crate').click()
+  const buy=page.locator('[data-local-buy]')
+  await expect(buy).toBeVisible()
+  await expect(page.locator('.station-ring')).toHaveAttribute('aria-label','Уровень 4 из 25')
+  await buy.click()
+  await expect(buy).toBeVisible()
+  await expect(page.locator('.station-ring')).toHaveAttribute('aria-label','Уровень 5 из 25')
+  expect((await data(page)).levels).toEqual([5,5,0])
+  await page.reload()
+  await expect(page.locator('html')).toHaveAttribute('data-boot','ready')
+  expect((await data(page)).levels).toEqual([5,5,0])
+})

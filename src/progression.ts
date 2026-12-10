@@ -1,4 +1,4 @@
-import { completionGoals, MAX_LEVEL, globalOffer, incomePerMinute, MAX_GLOBAL, MILESTONES, nextRestaurant, restaurantProgress, restaurantTier, RESTAURANT_MILESTONES, stations, type Progress } from './economy.ts'
+import { completionGoals, levelCap, perkCap, globalOffer, incomePerMinute, MILESTONES, nextRestaurant, restaurantProgress, restaurantTier, RESTAURANT_MILESTONES, stations, type Progress } from './economy.ts'
 import { icon } from './icons.ts'
 
 const clockFormat = new Intl.NumberFormat('ru-RU')
@@ -14,6 +14,20 @@ export function goal(state:Progress) {
   if(!state.restaurantOpened) return 'Откройте «Сладкий причал»'
   if(!state.levels[0]) return 'Распакуйте первую печь'
   if(state.orders===0) return 'Дождитесь первого заказа'
+  if(state.production) {
+    if(state.levels[0]===1) return 'Улучшите группу пончиков'
+    if(!state.levels[1]) return 'Откройте второй модуль · 2 заказа'
+    if(!state.global) return 'Добавьте место для покупателя'
+    if(!state.chefs && !state.cashiers) return 'Наймите сотрудника · 5 заказов'
+    if(!state.owner.pace) return 'Улучшите скорость владельца в меню «Команда»'
+    if(!state.levels[2]) return 'Откройте третий модуль · 10 заказов'
+    if(state.levels[0]<levelCap(state)) return 'Улучшите группу до уровня 25'
+    if(state.global<perkCap(state)) return `Улучшения ресторана · ${state.global}/${perkCap(state)}`
+    const {orders,revenue,reserve}=completionGoals(state)
+    if(state.orders<orders) return `Заказы · ${state.orders}/${orders}`
+    if(state.lifetime<revenue) return `Выручка · ${money(state.lifetime)} / ${money(revenue)}`
+    return `Накопите ${money(reserve)} монет`
+  }
   if(state.journey) {
     if(state.levels[0]===1) return 'Улучшите классическую печь'
     if(!state.levels[1]) return 'Распакуйте ванильную печь'
@@ -22,7 +36,7 @@ export function goal(state:Progress) {
     if(!state.owner.pace) return 'Улучшите скорость владельца в меню «Команда»'
     if(!state.levels[2]) return 'Распакуйте черничную печь · 52 заказа'
     if(state.levels.some(level=>level<100)) return 'Улучшите три станции до уровня 100'
-    if(state.global<MAX_GLOBAL) return `Улучшения ресторана · ${state.global}/${MAX_GLOBAL}`
+    if(state.global<perkCap(state)) return `Улучшения ресторана · ${state.global}/${perkCap(state)}`
     const {orders,revenue,reserve}=completionGoals(state)
     if(state.orders<orders) return `Заказы · ${state.orders}/${orders}`
     if(state.lifetime<revenue) return `Выручка · ${money(state.lifetime)} / ${money(revenue)}`
@@ -35,7 +49,7 @@ export function goal(state:Progress) {
   if(state.levels[2]===0) return `Откройте чернику · ${Math.min(stations[2].orders,state.orders)}/${stations[2].orders} заказов`
   const level = Math.min(...state.levels)
   const next = MILESTONES.find(m=>m>level)
-  return next ? `Улучшите все печи до уровня ${next}` : `Улучшения ресторана · ${state.global}/${MAX_GLOBAL}`
+  return next ? `Улучшите все печи до уровня ${next}` : `Улучшения ресторана · ${state.global}/${perkCap(state)}`
 }
 export function tutorialTarget(state:Progress) {
   if(state.tutorialSkipped || !state.restaurantOpened) return null
@@ -47,8 +61,8 @@ export function tutorialTarget(state:Progress) {
   if(!state.chefs && !state.cashiers) return 'team-tab'
   if(!state.owner.pace) return 'team-tab'
   if(!state.levels[2]) return 'blueberry-crate'
-  if(state.levels.some(level=>level<MAX_LEVEL)) return 'stations-tab'
-  if(state.global<MAX_GLOBAL) return 'progress-tab'
+  if(state.levels.some(level=>level<levelCap(state))) return 'stations-tab'
+  if(state.global<perkCap(state)) return 'progress-tab'
   return null
 }
 
@@ -65,11 +79,11 @@ export function perkMarkup(state:Progress,coin:string) {
     </section>
     ${next?`<article class="card next-perk">
       <span class="tab-icon gold">${icon('star')}</span>
-      <div class="card-main"><strong>${next.title}</strong><small>${next.detail}</small><div class="team-level">Улучшение ${state.global+1} / ${MAX_GLOBAL}${openCount<next.stations?` · нужно станций: ${next.stations}`:''}</div></div>
+      <div class="card-main"><strong>${next.title}</strong><small>${next.detail}</small><div class="team-level">Улучшение ${state.global+1} / ${perkCap(state)}${openCount<next.stations?` · нужно станций: ${next.stations}`:''}</div></div>
       <button id="buy-perk" class="buy" ${next.affordable?'':'disabled'}>${coin}${money(next.cost)}</button>
-    </article>`:`<div class="progress-done">${icon('check')} Все ${MAX_GLOBAL} улучшений куплены.</div>`}
+    </article>`:`<div class="progress-done">${icon('check')} Все ${perkCap(state)} улучшений куплены.</div>`}
     ${nextRestaurant(state)?'<button id="open-finale" class="setting-row">Итоги пончиковой</button>':''}
-    ${state.journey ? `<small>Цели R01 · 3 печи уровня 100 · 30 улучшений · ${completionGoals(state).orders} заказов · ${money(completionGoals(state).revenue)} выручки · ${money(completionGoals(state).reserve)} в кассе.</small>` : ''}`
+    ${state.journey ? `<small>Цели R01 · ${state.production?'3 модуля · группа уровня 25 · 4 улучшения':'3 печи уровня 100 · 30 улучшений'} · ${completionGoals(state).orders} заказов · ${money(completionGoals(state).revenue)} выручки · ${money(completionGoals(state).reserve)} в кассе.</small>` : ''}`
 }
 
 export function finaleMarkup(state:Progress) {

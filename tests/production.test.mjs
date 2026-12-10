@@ -329,3 +329,100 @@ test('crossing station MAX credits one reward and a loaded MAX does not pay agai
   assert.equal(buyStation(loaded,0,'max'),null)
   assert.equal(loaded.coins,state.coins)
 })
+
+test('shared production preserves existing slots and upgrades the group once from any module', () => {
+  const legacy=readProgress(JSON.stringify({levels:[70,30,12],coins:321,chefs:2,rewardClaimed:true}),null,null,true)
+  assert.equal(legacy.production,undefined)
+  assert.deepEqual(legacy.levels,[70,30,12])
+  assert.equal(legacy.coins,321)
+  assert.equal(legacy.chefs,2)
+  assert.equal(legacy.rewardClaimed,true)
+  const state=readProgress(null,null,null,true)
+  Object.assign(state,{restaurantOpened:true,coins:1000,orders:22,sold:22})
+  assert.ok(buyStation(state,0,1))
+  assert.ok(buyStation(state,0,1))
+  assert.ok(buyStation(state,1,1))
+  assert.deepEqual(state.levels,[2,2,0])
+  assert.ok(buyStation(state,1,5))
+  assert.deepEqual(state.levels,[7,7,0])
+  assert.equal(buyStation(state,0,'max').maxReward,120)
+  assert.equal(buyStation(state,2,1).maxReward,0)
+  assert.equal(buyStation(state,2,1),null)
+  assert.deepEqual(state.levels,[25,25,25])
+  assert.deepEqual(readProgress(JSON.stringify(state)),state)
+})
+
+test('fresh shared kitchen finishes through actual orders and purchase gates',()=>{
+  const old=globalThis.document, random=Math.random
+  globalThis.document={createElement:testNode}
+  let rng=98
+  Math.random=()=>((rng=(Math.imul(1664525,rng)+1013904223)>>>0)/2**32)
+  try {
+    const state=readProgress(null,null,null,true)
+    state.restaurantOpened=true
+    const service=createService(new Scene(),testNode(),state,{project(){},completed(){}},0)
+    const purchase=id=>{if(!buyStation(state,id,1)) return false; service.open(id,true); return true}
+    assert.ok(purchase(0))
+    let maxBusy=0, reward=0
+    for(let i=0;i<20000 && !reward;i++) {
+      state.active+=.05
+      service.tick(.05)
+      maxBusy=Math.max(maxBusy,stationIds.filter(id=>service.status(id).phase==='cook').length)
+      if(i%20!==0) continue
+      if(state.levels[0]===1) buyStation(state,0,1)
+      else if(!state.levels[1]) purchase(1)
+      else if(!state.global) buyGlobal(state)
+      else if(!state.chefs) {if(buyTeam(state,'chefs')) service.setStaff(true)}
+      else if(!state.owner.pace) buyOwner(state,'pace')
+      else if(!state.levels[2]) purchase(2)
+      else if(state.chefs<2 && buyTeam(state,'chefs')) service.setStaff(true)
+      else if(!buyGlobal(state)) buyStation(state,0,'max')
+      reward=claimRestaurantReward(state)
+    }
+    assert.ok(reward,JSON.stringify(state))
+    assert.ok(state.active<600)
+    assert.equal(claimRestaurantReward(state),0)
+    assert.ok(maxBusy>=2)
+    assert.ok(stationIds.every(id=>service.status(id).served>0))
+    console.log('Shared shift completed in',Math.round(state.active),'seconds,',state.orders,'orders, peak parallel ovens',maxBusy)
+  } finally {
+    if(old===undefined) delete globalThis.document
+    else globalThis.document=old
+    Math.random=random
+  }
+})
+
+test('shared dispatcher serves all positions under load without duplicating portions',()=>{
+  const old=globalThis.document, random=Math.random
+  globalThis.document={createElement:testNode}
+  let rng=592
+  Math.random=()=>((rng=(Math.imul(1664525,rng)+1013904223)>>>0)/2**32)
+  try {
+    const state=readProgress(null,null,null,true)
+    Object.assign(state,{restaurantOpened:true,levels:[25,25,25],chefs:2,cashiers:2,global:4,traffic:4})
+    const service=createService(new Scene(),testNode(),state,{project(){},completed(){}},0)
+    let parallel=0, splitMachines=false
+    for(let i=0;i<20000;i++) {
+      const dt=[.041,.083,.061][i%3]
+      state.active+=dt
+      service.tick(dt)
+      const ovens=stationIds.filter(id=>service.productionAt(id).phase==='cook').length
+      const orders=stationIds.filter(id=>service.status(id).phase==='cook').length
+      parallel=Math.max(parallel,ovens)
+      if(ovens>orders) splitMachines=true
+      if(stationIds.every(id=>service.status(id).served>=100)) break
+    }
+    const statuses=stationIds.map(id=>service.status(id))
+    assert.ok(statuses.every(status=>status.served>=100 && !status.recoveries),JSON.stringify(statuses))
+    assert.equal(parallel,3)
+    assert.ok(splitMachines)
+    assert.ok(statuses.some(status=>status.splitSales>0))
+    assert.equal(state.coins,state.lifetime+5)
+    assert.equal(state.orders,statuses.reduce((sum,status)=>sum+status.served,0))
+    console.log('Shared dispatcher load:',statuses.map(s=>s.served).join('/'), 'sales; split-machine batches',statuses.map(s=>s.splitSales).join('/'))
+  } finally {
+    if(old===undefined) delete globalThis.document
+    else globalThis.document=old
+    Math.random=random
+  }
+})

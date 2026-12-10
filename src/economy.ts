@@ -2,6 +2,10 @@ export const SAVE_KEY = 'food-empire.v3'
 export const PREVIOUS_KEY = 'food-empire.v2'
 export const LEGACY_KEY = 'food-empire.v1'
 export const MAX_LEVEL = 100
+export const GROUP_MAX_LEVEL = 25
+export const GROUP_MILESTONES = [8, 16, 25] as const
+export const levelCap = (state:Progress) => state.production==='shared-v1' ? GROUP_MAX_LEVEL : MAX_LEVEL
+export const perkCap = (state:Progress) => state.production==='shared-v1' ? 4 : MAX_GLOBAL
 export const STATION_MAX_REWARD = 120
 export const MILESTONES = [10, 25, 50, 75, 100] as const
 export const RESTAURANT_MILESTONES = [20, 40, 60, 80, 100] as const
@@ -28,7 +32,7 @@ export const ownerUpgrades = {
 } as const
 export type OwnerUpgrade = keyof typeof ownerUpgrades
 export type Progress = {
-  journey: boolean; restaurantOpened: boolean; tutorialSkipped: boolean; owner: Record<OwnerUpgrade,number>; rewardClaimed: boolean
+  production?: 'shared-v1'; journey: boolean; restaurantOpened: boolean; tutorialSkipped: boolean; owner: Record<OwnerUpgrade,number>; rewardClaimed: boolean
   coins: number; sold: number; orders: number; levels: [number, number, number]
   global: number; active: number; lifetime: number; tips: number; offline: number
   income: IncomeEvent[]; lastSeen: number; nextTicket: number; paid: [number, number, number]
@@ -89,7 +93,7 @@ function num(value:unknown, min=0, max=Number.MAX_SAFE_INTEGER) {
 const integer = (value:unknown,min=0,max=Number.MAX_SAFE_INTEGER) => Math.floor(num(value,min,max))
 const safeAdd = (amount:number, add:number) => Math.min(Number.MAX_SAFE_INTEGER,amount+add)
 
-export function readProgress(current:string|null, previous:string|null=null, legacy:string|null=null):Progress {
+export function readProgress(current:string|null, previous:string|null=null, legacy:string|null=null, freshShared=false):Progress {
   const v3 = parse(current)
   const v2 = parse(previous)
   const v1 = parse(legacy)
@@ -108,7 +112,10 @@ export function readProgress(current:string|null, previous:string|null=null, leg
   }).slice(-300) : []
   const paid = Array.isArray(saved?.paid) ? saved.paid.map(n=>integer(n)) : []
   const notice = saved?.offlineNotice as Partial<OfflineNotice>|null
+  const shared=saved?.production==='shared-v1' || (!current && !previous && !legacy && freshShared)
+  const groupLevel=integer(levels?.[0],0,GROUP_MAX_LEVEL)
   return {
+    ...(shared?{production:'shared-v1' as const}:{}),
     journey: !source || saved?.journey===true,
     restaurantOpened: !!source && saved?.restaurantOpened!==false,
     tutorialSkipped: !!source && (saved?.tutorialSkipped===true || saved?.restaurantOpened===undefined),
@@ -117,7 +124,7 @@ export function readProgress(current:string|null, previous:string|null=null, leg
     ])) as Progress['owner'],
     rewardClaimed: saved?.rewardClaimed===true,
     coins:source ? integer(source.coins) : 5,sold,orders,
-    levels:levels?[integer(levels[0],typeof saved?.restaurantOpened==='boolean'?0:1,100),integer(levels[1],0,100),integer(levels[2],0,100)]:[source?oldLevel:0,oldStations>0?oldLevel:0,oldStations>1?oldLevel:0],
+    levels:shared?[groupLevel,levels?.[1]?groupLevel:0,levels?.[2]?groupLevel:0]:levels?[integer(levels[0],typeof saved?.restaurantOpened==='boolean'?0:1,100),integer(levels[1],0,100),integer(levels[2],0,100)]:[source?oldLevel:0,oldStations>0?oldLevel:0,oldStations>1?oldLevel:0],
     chefs:integer(saved?.chefs,0,3),cashiers:integer(saved?.cashiers ?? v1?.staff,0,3),traffic:integer(saved?.traffic,0,4),
     walking:integer(saved?.walking,0,4),prep:integer(saved?.prep,0,4),
     global:integer(saved?.global,0,MAX_GLOBAL),
@@ -130,6 +137,12 @@ export function readProgress(current:string|null, previous:string|null=null, leg
 }
 
 export function restaurantProgress(state:Progress) {
+  if(state.production) {
+    const {orders,revenue,reserve}=completionGoals(state)
+    return Math.max(0,state.levels[0]-1)/24*60+state.levels.filter(Boolean).length/3*10+
+      state.global/perkCap(state)*15+Math.min(1,state.orders/orders)*5+
+      Math.min(1,state.lifetime/revenue)*5+(state.rewardClaimed || state.coins>=reserve?5:0)
+  }
   const levels=Math.max(0,state.levels.reduce((sum,n)=>sum+n,0)-1)/299
   if(!state.journey) return levels*75+state.global/MAX_GLOBAL*25
   const goals=completionGoals(state)
@@ -143,7 +156,7 @@ export function restaurantTier(state:Progress) {
 }
 export const nextRestaurant = (state:Progress) => restaurantTier(state)===5 ? { id:'restaurant-2', unlocked:true } : null
 
-export const completionGoals = (_state:Progress) => ({orders:120,revenue:8_000,reserve:2_000,reward:500})
+export const completionGoals = (state:Progress) => state.production ? ({orders:22,revenue:360,reserve:35,reward:150}) : ({orders:120,revenue:8_000,reserve:2_000,reward:500})
 export function claimRestaurantReward(state:Progress) {
   if(!state.journey || state.rewardClaimed || !nextRestaurant(state)) return 0
   state.rewardClaimed=true
@@ -169,7 +182,7 @@ export function buyOwner(state:Progress,key:OwnerUpgrade) {
 export const queueCapacity = (state:Progress) => state.journey ? Math.min(5,1+Number(state.global>0)+Math.floor((state.global+6)/10)+state.traffic) : 5
 export const stationCapacity = (state:Progress,id:Station) =>
   state.journey ? Math.min(5,queueCapacity(state)+Number(state.levels[id]>=25)) : 5
-export const registerDuration = (state:Progress,id:Station,cashiers:number) =>
+export const registerDuration = (state:Progress,id:Station|undefined,cashiers:number) =>
   registerTime(cashiers)/(id===0?1+state.owner.serve*.2:1)
 export function teamOffer(state:Progress,key:TeamUpgrade) {
   const level=state[key]
@@ -182,14 +195,24 @@ export function teamOffer(state:Progress,key:TeamUpgrade) {
 }
 
 export function globalOffer(state:Progress) {
+  if(state.global>=perkCap(state)) return null
   const original=globalUpgrades[state.global]
   if(!original) return null
   const first=state.journey && state.global===0
-  const upgrade=first ? {...original,title:'Больше гостей',detail:'+1 место в очередях ресторана',cost:12,stations:2} : original
+  const upgrade=state.production ? {...original, ...[
+    {title:'Больше гостей',detail:'+1 место в каждой очереди',cost:10,stations:1},
+    {title:'Горячие печи',detail:'Готовка на 22% быстрее',cost:28,stations:2},
+    {title:'Лёгкие шаги',detail:'Движение на 16% быстрее',cost:46,stations:2},
+    {title:'Сарафанное радио',detail:'Гости приходят чаще',cost:72,stations:3},
+  ][state.global]} : first ? {...original,title:'Больше гостей',detail:'+1 место в очередях ресторана',cost:12,stations:2} : original
   return {...upgrade,affordable:state.coins>=upgrade.cost && state.levels.filter(Boolean).length>=upgrade.stations}
 }
 
-export function stationStats(level:number) {
+export function stationStats(level:number,state?:Progress) {
+  if(state?.production) {
+    const tier=GROUP_MILESTONES.filter(m=>level>=m).length
+    return {price:5*1.065**Math.max(0,level-1)*1.24**tier,cook:3.7/1.035**Math.max(0,level-1),portions:level>=16?3:level>=4?2:1,tier}
+  }
   const tier = MILESTONES.filter(milestone => level >= milestone).length
   return {
     price: 5*Math.pow(1+.071*Math.max(0,level-1),1.42)*Math.pow(1.55,tier),
@@ -202,7 +225,7 @@ export const guestInterval = (state:Progress) => [7.6,6.1,4.7,3.55,2.5][state.tr
 export const walkSpeed = (state:Progress,id?:Station) => 2.85*(1+state.walking*.12)*buffs(state.global).walk*(id===0?1+state.owner.pace*.2:1)
 export const registerTime = (cashiers:number) => Math.max(.22,.88/(1+cashiers*.62))
 export const preparationTime = (state:Progress, level:number, assistants:number, portions:number,id?:Station) =>
-  stationStats(level).cook*(1+(portions-1)*.12/(id===0?1+state.owner.output*(2/3):1))/
+  stationStats(level,state).cook*(1+(portions-1)*.12/(id===0?1+state.owner.output*(2/3):1))/
     ((1+assistants*.23)*(1+state.prep*.15)*buffs(state.global).cook*(id===0?1+state.owner.bake*.22:1))
 
 export function staffForStation(state:Progress,id:Station,type:'chefs'|'cashiers') {
@@ -214,7 +237,7 @@ export function staffForStation(state:Progress,id:Station,type:'chefs'|'cashiers
 export function portionOdds(state:Progress, level:number,id?:Station) {
   const bonus = buffs(state.global).portions
   const two = Math.min(.97,(level>=4?.34:0)+level*.001*Number(level>=4)+bonus)
-  const three = Math.min(.82,Math.max(0,two-.065),(level>=40?.26:0)+level*.0022*Number(level>=40)+bonus*.64)
+  const three = Math.min(.82,Math.max(0,two-.065),(level>=(state.production?16:40)?.26:0)+level*.0022*Number(level>=40)+bonus*.64)
   const carry=id===0 ? state.owner.carry : 0
   return { two:Math.min(.97,two+carry*.21), three:Math.min(.82,three+Math.max(0,carry-1)*.24+(level>=40?carry*.055:0)) }
 }
@@ -224,21 +247,21 @@ export function portionsFor(state:Progress, level:number, random:number,id?:Stat
 }
 export function unitPrice(state:Progress,level:number,id?:Station) {
   const global=state.journey && state.global>0 ? buffs(state.global).profit/2 : buffs(state.global).profit
-  return Math.round(stationStats(level).price*global*(id===0?1+state.owner.value*.15:1)*Math.pow(1.10,restaurantTier(state)))
+  return Math.round(stationStats(level,state).price*global*(id===0?1+state.owner.value*.15:1)*Math.pow(1.10,restaurantTier(state)))
 }
 
 export function quote(state:Progress,id:Station,quantity:Quantity) {
   const level = state.levels[id]
   if(level===0) {
-    const spec = state.journey && id===1 ? {orders:2,unlock:12} : stations[id]
+    const spec = state.production ? [{orders:0,unlock:0},{orders:2,unlock:12},{orders:10,unlock:55}][id] : state.journey && id===1 ? {orders:2,unlock:12} : stations[id]
     const ready = id===0 ? state.restaurantOpened :
       state.orders>=spec.orders && (!state.journey || state.levels[0]>=2) && (id!==2 || state.levels[1]>0)
-    return { count:1,cost:spec.unlock,target:1,affordable:ready && state.coins>=spec.unlock,orders:spec.orders,requiresPrevious:id===2 && state.levels[1]===0 }
+    return { count:1,cost:spec.unlock,target:state.production?Math.max(1,state.levels[0]):1,affordable:ready && state.coins>=spec.unlock,orders:spec.orders,requiresPrevious:id===2 && state.levels[1]===0 }
   }
   let cost = 0, count = 0
-  const limit = Math.min(MAX_LEVEL-level,quantity==='max'?MAX_LEVEL:quantity)
+  const limit = Math.min(levelCap(state)-level,quantity==='max'?levelCap(state):quantity)
   for(let i=0;i<limit;i++) {
-    const price = upgradeCost(level+i)
+    const price = state.production?Math.round(4*1.13**(level+i-1)):upgradeCost(level+i)
     if(quantity==='max' && cost+price>state.coins) break
     cost+=price
     count++
@@ -249,8 +272,10 @@ export function buyStation(state:Progress,id:Station,quantity:Quantity) {
   const offer = quote(state,id,quantity)
   if(!offer.affordable) return null
   state.coins -= offer.cost
+  const opening=!state.levels[id]
   state.levels[id] = offer.target
-  const maxReward=state.journey && offer.target===MAX_LEVEL ? STATION_MAX_REWARD : 0
+  if(state.production) for(const slot of stationIds) if(state.levels[slot]) state.levels[slot]=offer.target
+  const maxReward=state.journey && !opening && offer.target===levelCap(state) ? STATION_MAX_REWARD : 0
   state.coins=safeAdd(state.coins,maxReward)
   return {...offer,maxReward}
 }
