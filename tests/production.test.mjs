@@ -66,7 +66,7 @@ function testNode() {
     dataset:{},
     classList:{ add(){}, remove(){}, toggle(){} },
     style:{setProperty(){}},
-    querySelector:()=>({textContent:''}),
+    querySelector:()=>({textContent:'',remove(){}}),
     append(){},
   }
 }
@@ -648,4 +648,88 @@ test('out-of-order sales at separate positions of the same group settle once acr
   assert.equal(state.sold,3)
   assert.ok(state.nextTicket>state.extraPaid)
   assert.ok(extraServiceOpen(state))
+})
+
+test('Mint Bay preserves independent levels and settles mixed orders with one or several operators',()=>{
+  const priorDocument=globalThis.document, priorRandom=Math.random
+  globalThis.document={createElement:testNode}
+  try {
+    for(const chefs of [0,2]) {
+      let seed=941
+      Math.random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/2**32)
+      const state=readProgress(null,null,null,true,'R02')
+      Object.assign(state,{restaurantOpened:true,levels:[12,8,12],coins:100,global:1,chefs,traffic:3})
+      assert.ok(buyStation(state,1,1))
+      assert.deepEqual(state.levels,[12,9,12])
+      const stateBefore=state.coins
+      const service=createService(new Scene(),testNode(),state,{project(){},completed(){}},0)
+      let parallel=false
+      const target=chefs ? 300:28
+      for(let i=0;i<40000 && state.orders<target;i++) {
+        state.active+=.065
+        service.tick(.065)
+        parallel ||= service.productionAt(1).phase==='cook' && (service.productionAt(0).phase==='cook' || service.productionAt(2).phase==='cook')
+      }
+      const positions=service.servicePositions()
+      assert.equal(state.orders,target,JSON.stringify(positions))
+      assert.ok(positions.reduce((sum,p)=>sum+p.mixedSales,0)>=2,JSON.stringify(positions))
+      assert.ok(positions.every(p=>!p.recoveries),JSON.stringify(positions))
+      if(chefs) {
+        assert.ok(parallel)
+        assert.ok(positions.some(p=>p.splitSales>0))
+        console.log('Mint Bay load:',state.orders,'orders,',positions.reduce((sum,p)=>sum+p.mixedSales,0),'mixed orders')
+      }
+      assert.equal(state.coins,stateBefore+state.lifetime)
+    }
+  } finally {
+    if(priorDocument===undefined) delete globalThis.document
+    else globalThis.document=priorDocument
+    Math.random=priorRandom
+  }
+})
+
+test('two Mint Bay purchase strategies complete a fresh shift with one reward',()=>{
+  const priorDocument=globalThis.document, priorRandom=Math.random
+  globalThis.document={createElement:testNode}
+  try {
+    for(const earlyStaff of [true,false]) {
+      let seed=earlyStaff?298:771
+      Math.random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/2**32)
+      const state=readProgress(null,null,null,true,'R02')
+      state.restaurantOpened=true
+      const service=createService(new Scene(),testNode(),state,{project(){},completed(){}},0)
+      function open(id) {
+        if(!buyStation(state,id,1)) return false
+        service.open(id,true)
+        return true
+      }
+      open(0)
+      let reward=0
+      for(let i=0;i<60000 && !reward;i++) {
+        state.active+=.1
+        service.tick(.1)
+        if(i%20!==0) continue
+        if(earlyStaff && state.global<2 && buyGlobal(state)) service.setStaff(true)
+        else if(!state.levels[1] && open(1)) {}
+        else if(!state.levels[2] && open(2)) {}
+        else if(earlyStaff && state.chefs<1 && buyTeam(state,'chefs')) service.setStaff(true)
+        else if(state.levels[0]>=6 && state.levels[1]>=4 && buyGlobal(state)) service.setStaff(true)
+        else if(state.levels[0]>=8 && !state.owner.carry && buyOwner(state,'carry')) {}
+        else if(state.levels[0]>=8 && !state.owner.pace && buyOwner(state,'pace')) {}
+        else {
+          const order=state.levels[1] && state.levels[1]+(earlyStaff?0:4)<state.levels[0] ? [1,0]:[0,1]
+          for(const id of order) if(state.levels[id] && buyStation(state,id,state.levels[id]>=18?'max':1)) break
+        }
+        reward=claimRestaurantReward(state)
+      }
+      assert.equal(reward,380,JSON.stringify(state))
+      assert.equal(claimRestaurantReward(state),0)
+      assert.deepEqual(state.levels,[50,50,50])
+      console.log('Mint Bay campaign:',earlyStaff?'staff first':'equipment first',Math.round(state.active),'seconds,',state.orders,'orders')
+    }
+  } finally {
+    if(priorDocument===undefined) delete globalThis.document
+    else globalThis.document=priorDocument
+    Math.random=priorRandom
+  }
 })

@@ -1,5 +1,5 @@
 import { bay } from './bay.ts'
-import { bayShiftKey, campaignKey, readCampaign, recoverTransition, restaurants, r01Transition, transitionR01 } from './campaign.ts'
+import { bayShiftKey, campaignKey, readCampaign, recordBayCompletion, recoverTransition, restaurants, r01Transition, transitionR01 } from './campaign.ts'
 import { enableProfile, profileFrame, profiling } from './performance.ts'
 import * as T from 'three'
 import { buyGlobal, buyOwner, buyStation, buyTeam, checkpoint, claimRestaurantReward, extraServiceOpen, globalOffer, grantOffline, incomePerMinute, LEGACY_KEY, levelCap, GROUP_MILESTONES, MILESTONES, nextRestaurant, ownerOffer, ownerTrayCapacity, ownerUpgrades, portionOdds, PREVIOUS_KEY, preparationTime, quantities, quote, readProgress, restaurantProgress, restaurantTier, SAVE_KEY as ORIGINAL_SAVE_KEY, staffForStation, stationIds, stations, stationStats, team, teamOffer, unitPrice, type OwnerUpgrade, type Quantity, type Station, type TeamUpgrade } from './economy.ts'
@@ -102,7 +102,7 @@ export function start() {
   let quantity:Quantity = 1
   let paused = false
   let time = 0
-  let panel: 'stations'|'team'|'settings'|'progress'|'offline'|'finale'|'opening'|'transition' = 'stations'
+  let panel: 'stations'|'team'|'settings'|'progress'|'offline'|'finale'|'opening'|'transition'|'campaign' = 'stations'
   let stageWidth = stage.clientWidth, stageHeight = stage.clientHeight
   const body = get('panel-body')
   const pins:HTMLButtonElement[] = []
@@ -270,12 +270,16 @@ export function start() {
 
   if(progress.restaurantOpened && !progress.levels[0]) service.showOwner()
 
+  function syncCompletedBay() {
+    try { recordBayCompletion(localStorage,sourceShiftKey,progress) } catch { /* Retry from the completed shift on launch. */ }
+  }
+
   function finishIfReady() {
     if(!nextRestaurant(progress) || progress.finaleSeen || progress.offlineNotice) return
     for(const id of stationIds) if(progress.levels[id]>0) burst(id)
     progress.finaleSeen=true
     claimRestaurantReward(progress)
-    save()
+    if(save() && mintBay) syncCompletedBay()
     update()
     showPanel('finale')
     void audio.chime('finish')
@@ -400,7 +404,7 @@ export function start() {
       }
     }
     if(dialog.open) {
-      if(refreshPanel) renderPanel()
+      if(refreshPanel || panel==='transition') renderPanel()
       else syncPanelOffers()
     }
     syncTutorial()
@@ -458,7 +462,7 @@ export function start() {
   }
 
   function unlockText(offer:ReturnType<typeof quote>) {
-    return offer.requiresPrevious ? 'Сначала откройте ваниль' : `Заказы: ${Math.min(progress.orders,offer.orders)} / ${offer.orders}`
+    return offer.requiresPrevious ? (mintBay?'Сначала откройте вафельницу':'Сначала откройте ваниль') : `Заказы: ${Math.min(progress.orders,offer.orders)} / ${offer.orders}`
   }
   function forecastText(id:Station, offer:ReturnType<typeof quote>) {
     const current = stationProjection(progress,id)
@@ -471,7 +475,7 @@ export function start() {
     const item = team[key]
     const {orders,ready}=teamOffer(progress,key)
     const count = `${progress[key]} / ${item.costs.length}`
-    return !ready ? 'Откройте ваниль и расширьте очередь' : progress.orders<orders ? `${count} · ${progress.orders}/${orders} заказов` : count
+    return !ready ? (mintBay?'Откройте вафельницу и вторую стойку':'Откройте ваниль и расширьте очередь') : progress.orders<orders ? `${count} · ${progress.orders}/${orders} заказов` : count
   }
 
   const states:Record<WorkPhase,string> = {
@@ -518,7 +522,7 @@ export function start() {
   }
 
   function statMarkup(level:number) {
-    const milestones=progress.production?GROUP_MILESTONES:MILESTONES
+    const milestones=mintBay?bay.milestones:progress.production?GROUP_MILESTONES:MILESTONES
     const next = milestones.find(milestone=>milestone>level)
     const odds = portionOdds(progress,level)
     const order = odds.three>0?'1–3':odds.two>0?'1–2':'1'
@@ -566,13 +570,24 @@ export function start() {
           ? `Поднос: ${ownerTrayCapacity(progress)} из 3 порций за рейс${offer.cost===undefined?'':' · +1 за покупку'}`
           : item.effect
         return `<article class="card team-card"><span class="tab-icon gold">${icon('star')}</span>
-          <div class="card-main"><strong>${item.title}</strong><small>${effect}</small><div class="team-level">Уровень ${offer.level}/${item.costs.length}${progress.orders<offer.orders?` · ${offer.orders} заказов`:''}</div></div>
+          <div class="card-main"><strong>${mintBay && key==='value'?'Фирменная вафля':item.title}</strong><small>${mintBay && key==='value'?'+15% к цене рожка за уровень':effect}</small><div class="team-level">Уровень ${offer.level}/${item.costs.length}${progress.orders<offer.orders?` · ${offer.orders} заказов`:''}</div></div>
           <button data-owner="${key}" id="owner-${key}" class="buy" ${offer.affordable?'':'disabled'}>${offer.cost===undefined?'Готово':coin+format(offer.cost)}</button></article>`
       }).join('')}</div>`
     } else if (panel==='progress') {
       get('panel-title').textContent = 'Развитие'
       get('panel-description').textContent = 'Станции и улучшения определяют прогресс заведения'
-      body.innerHTML = perkMarkup(progress,coin)
+      body.innerHTML = perkMarkup(progress,coin)+ (mintBay?'<button id="open-campaign" class="setting-row">Рестораны первого мира</button>':'')
+    } else if(panel==='campaign') {
+      const current=readCampaign(load(campaignKey(sourceShiftKey)))
+      const completed=current?.completed.length ?? 0
+      get('panel-title').textContent='Первый мир'
+      get('panel-description').textContent=`Завершено ресторанов · ${completed} / 7`
+      body.innerHTML=`<progress max="7" value="${completed}" aria-label="Прогресс первого мира"></progress>
+        <ul class="campaign-checks">
+          <li>✓ Сладкий причал · завершён</li>
+          <li>${progress.rewardClaimed?'✓':'●'} Мятная бухта · ${progress.rewardClaimed?'завершена':'текущая'}</li>
+          <li>○ Ягодный маяк · запланирован</li>
+        </ul>`
     } else if (panel==='transition') {
       const offer=r01Transition(progress)
       get('panel-title').textContent='LEVEL UP'
@@ -676,6 +691,7 @@ export function start() {
       window.setTimeout(()=>location.reload(),560)
       return
     }
+    if(button.id==='open-campaign') showPanel('campaign')
     if(button.id==='skip-guide') {
       progress.tutorialSkipped=true
       save()
@@ -815,6 +831,7 @@ export function start() {
   world.assertReady()
   grantOffline(progress,Date.now())
   save(false)
+  if(mintBay) syncCompletedBay()
   update()
   if(!progress.restaurantOpened) {
     get('status').textContent='Закрыто'

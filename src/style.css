@@ -244,10 +244,12 @@ progress::-moz-progress-bar { background: #569e71; border-radius: 999px }
 #first-crate.locked .pin-name { display:none }
 
 #level-up[hidden] { display: none; }
-#level-up { padding: .3rem .6rem; font-size: .73rem; white-space: nowrap; }
+#level-up { pointer-events: auto; padding: .3rem .6rem; font-size: .73rem; white-space: nowrap; }
 .campaign-venues { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
 .campaign-venues figure { margin: 0; font-weight: 700; }
 .campaign-venues img { display: block; width: 100%; aspect-ratio: 2; object-fit: cover; border-radius: .75rem; }
 .campaign-checks { list-style: none; padding: 0; line-height: 1.65; }
 #game.venue-leaving { animation: venue-exit .56s ease-in both; pointer-events: none; }
 @keyframes venue-exit { from { opacity: 1; } to { opacity: 0; } }
+.order-side { display: inline-flex; align-items: center; gap: .12rem; border-inline-start: 1px solid #d5ba97; padding-inline-start: .2rem; }
+.order-side small { font-size: inherit; font-weight: 700; }

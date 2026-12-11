@@ -45,13 +45,14 @@ export class StationReservations<Guest> {
     return true
   }
 
-  advance(ticket:Ticket,phase:Exclude<WorkPhase,'waiting'>,now:number, primary=ticket.portions) {
+  advance(ticket:Ticket,phase:Exclude<WorkPhase,'waiting'>,now:number, primary=ticket.portions, ready=ticket.portions) {
     const work = this.work
-    if(!work || work.ticket!==ticket || now>=work.until || phase==='pickup' || work.phase==='handoff' || transitions[work.phase]!==phase) return false
+    if(!work || work.ticket!==ticket || now>=work.until || phase==='pickup' || work.phase==='handoff' || (transitions[work.phase]!==phase && !(work.phase==='pickup' && phase==='cook' && ticket.side!==undefined))) return false
     if(phase==='carry' && work.phase==='cook') {
-      work.prepared=ticket.portions
-      work.reserved=ticket.portions
-      work.batches=[primary,ticket.portions-primary]
+      if(!work.prepared) work.batches=[primary,ticket.portions-primary]
+      const added=Math.max(0,Math.min(ready,ticket.portions-work.prepared))
+      work.prepared+=added
+      work.reserved+=added
     }
     work.phase=phase
     work.until=now+leaseSeconds
@@ -60,10 +61,14 @@ export class StationReservations<Guest> {
 
   pickupRemaining(ticket:Ticket,now:number) {
     const work=this.work
-    if(!work || work.ticket!==ticket || work.phase!=='handoff' || now>=work.until || work.reserved<=0) return false
+    if(!work || work.ticket!==ticket || work.phase!=='handoff' || now>=work.until || work.delivered>=ticket.portions) return false
     work.phase='pickup'
     work.until=now+leaseSeconds
     return true
+  }
+
+  awaitOven(ticket:Ticket,now:number) {
+    if(this.work?.ticket===ticket && this.work.phase==='pickup') this.work.until=now+leaseSeconds
   }
 
   expire(now:number) {
@@ -78,10 +83,10 @@ export class StationReservations<Guest> {
     if(!work || work.ticket!==ticket || work.guest!==guest || work.phase!=='handoff' || now>=work.until) return 0
     const target=Math.min(work.batches[carrier],Math.floor(units))
     if(target>work.transfers[carrier]) {
-      const transferred=target-work.transfers[carrier]
+      const transferred=Math.min(target-work.transfers[carrier],work.reserved)
       work.reserved-=transferred
       work.delivered+=transferred
-      work.transfers[carrier]=target
+      work.transfers[carrier]+=transferred
     }
     return work.delivered
   }

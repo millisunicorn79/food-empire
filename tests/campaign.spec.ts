@@ -33,3 +33,35 @@ test('LEVEL UP checks unfinished goals and restores the new venue after immediat
   await expect(page.locator('#open-restaurant')).toHaveCount(0)
   expect(await page.evaluate(key=>JSON.parse(localStorage.getItem(key)!).levels,bay)).toEqual([1,0,0])
 })
+
+test('Mint Bay safeguards group levels, creates mixed orders, and archives completion once',async({page})=>{
+  await page.addInitScript(({bay,campaign})=>{
+    if(localStorage.getItem(campaign)) return
+    localStorage.setItem(campaign,JSON.stringify({version:1,current:'R02',world:1,unlocked:['R01','R02'],
+      completed:[{restaurant:'R01'}],rewards:[],crystals:10,settings:{sound:false}}))
+    localStorage.setItem(bay,JSON.stringify({production:'shared-v1',restaurantOpened:true,tutorialSkipped:true,journey:true,
+      levels:[12,10,12],global:2,chefs:1,orders:40,sold:40,coins:900,traffic:3,sound:false}))
+  },{bay,campaign})
+  await page.goto('/?kitchen=shared')
+  await page.locator('#stations-tab').click()
+  await page.locator('#buy-1').click()
+  await expect(page.locator('#level-1')).toHaveText('11')
+  await expect(page.locator('#level-0')).toHaveText('12')
+  await expect(page.locator('#level-2')).toHaveText('12')
+  await page.locator('#close').click()
+  await expect(page.locator('.order[data-mixed="true"]:visible .order-side').first()).toBeVisible({timeout:80000})
+  await page.evaluate(key=>{
+    const current=JSON.parse(localStorage.getItem(key)!)
+    localStorage.setItem(key,JSON.stringify({...current,levels:[50,50,50],global:10,orders:130,sold:170,lifetime:9500,
+      coins:300,rewardClaimed:false,finaleSeen:false}))
+  },bay)
+  await page.reload()
+  await expect(page.locator('#panel-title')).toHaveText('Мятная бухта завершена')
+  const complete=()=>page.evaluate(key=>JSON.parse(localStorage.getItem(key)!),campaign)
+  expect((await complete()).completed.map((record:{restaurant:string})=>record.restaurant)).toEqual(['R01','R02'])
+  await page.reload()
+  const profile=await complete()
+  expect(profile.rewards).toHaveLength(1)
+  expect(profile.rewards[0]).toMatchObject({restaurant:'R02',coins:380})
+  expect(profile.crystals).toBe(10)
+})

@@ -92,7 +92,7 @@ export function perkMarkup(state:Progress,coin:string) {
       <div class="card-main"><strong>${next.title}</strong><small>${next.detail}</small><div class="team-level">Улучшение ${state.global+1} / ${perkCap(state)}${openCount<next.stations?` · нужно станций: ${next.stations}`:''}</div></div>
       <button id="buy-perk" class="buy" ${next.affordable?'':'disabled'}>${coin}${money(next.cost)}</button>
     </article>`:`<div class="progress-done">${icon('check')} Все ${perkCap(state)} улучшений куплены.</div>`}
-    ${nextRestaurant(state)?'<button id="open-finale" class="setting-row">Итоги пончиковой</button>':''}
+    ${nextRestaurant(state)?'<button id="open-finale" class="setting-row">Итоги смены</button>':''}
     ${state.restaurant==='R02'?'<small>Цели R02 · две группы уровня 50 · три модуля · 10 улучшений.</small>':state.journey ? `<small>Цели R01 · ${state.production?'3 модуля · группа уровня 25 · 4 улучшения':'3 печи уровня 100 · 30 улучшений'} · ${completionGoals(state).orders} заказов · ${money(completionGoals(state).revenue)} выручки · ${money(completionGoals(state).reserve)} в кассе.</small>` : ''}`
 }
 

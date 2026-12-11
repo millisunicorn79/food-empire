@@ -9,7 +9,7 @@ export function orderCycle(state:Progress,id:Station,level:number,portions:numbe
   const register=registerDuration(state,id,staffForStation(state,id,'cashiers'))
   const trips=id===0 ? Math.ceil(portions/ownerTrayCapacity(state)):1
   return register+trips*(register+HANDOFF_EXTRA+transitTime(state,id))+.15+
-    (instant?.08:preparationTime(state,level,staffForStation(state,id,'chefs'),portions,id))
+    (instant?.08:preparationTime(state,level,staffForStation(state,id,'chefs'),portions,id,id))
 }
 
 export function stationProjection(state:Progress,id:Station,level=state.levels[id]) {

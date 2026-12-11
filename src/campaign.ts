@@ -39,7 +39,7 @@ export function r01Transition(shift:Progress) {
     { label:`Денежный резерв · ${reserve} монет`, met:shift.rewardClaimed || shift.coins>=reserve },
     { label:`Баланс для перехода · ${fee} монет`, met:shift.coins>=fee },
   ]
-  const visible=Boolean(shift.production && shift.restaurantOpened && shift.levels[0]>=transitionLevel)
+  const visible=Boolean(!shift.restaurant && shift.production && shift.restaurantOpened && shift.levels[0]>=transitionLevel)
   return {checks,visible,ready:visible && checks.every(check=>check.met),percent:restaurantProgress(shift),fee,crystals,reward}
 }
 export const transitionKey = (shiftKey:string) => shiftKey+'.transition.v1'
@@ -76,4 +76,15 @@ export function recoverTransition(storage:Storage,shiftKey:string) {
   const source=storage.getItem(shiftKey)
   if(source===record.source) storage.setItem(shiftKey,record.balance)
   storage.removeItem(key)
+}
+
+export function recordBayCompletion(storage:Storage,shiftKey:string,shift:Progress) {
+  const key=campaignKey(shiftKey)
+  const player=readCampaign(storage.getItem(key))
+  if(!player || player.current!=='R02' || shift.restaurant!=='R02' || !shift.rewardClaimed ||
+    player.completed.some(record=>record.restaurant==='R02')) return false
+  player.completed.push({restaurant:'R02',orders:shift.orders,revenue:shift.lifetime,active:shift.active,fee:0})
+  player.rewards.push({restaurant:'R02',crystals:0,coins:completionGoals(shift).reward})
+  storage.setItem(key,JSON.stringify(player))
+  return true
 }

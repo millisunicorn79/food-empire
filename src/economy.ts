@@ -130,7 +130,7 @@ export function readProgress(current:string|null, previous:string|null=null, leg
     levels:restaurant?[bayLevels[0]??0,bayLevels[1]??0,bayLevels[2] ? bayLevels[0] : 0]:shared?[groupLevel,levels?.[1]?groupLevel:0,levels?.[2]?groupLevel:0]:levels?[integer(levels[0],typeof saved?.restaurantOpened==='boolean'?0:1,100),integer(levels[1],0,100),integer(levels[2],0,100)]:[source?oldLevel:0,oldStations>0?oldLevel:0,oldStations>1?oldLevel:0],
     chefs:integer(saved?.chefs,0,3),cashiers:integer(saved?.cashiers ?? v1?.staff,0,3),traffic:integer(saved?.traffic,0,4),
     walking:integer(saved?.walking,0,4),prep:integer(saved?.prep,0,4),
-    global:integer(saved?.global,0,MAX_GLOBAL),
+    global:integer(saved?.global,0,restaurant?bay.perks.length:MAX_GLOBAL),
     active,lifetime:integer(saved?.lifetime),tips:integer(saved?.tips),offline:integer(saved?.offline),income,
     lastSeen:integer(saved?.lastSeen),nextTicket:Math.max(1,integer(saved?.nextTicket),...paid.map(id=>id+1),integer(saved?.extraPaid)+1),extraPaid:integer(saved?.extraPaid),
     paid:[paid[0]??0,paid[1]??0,paid[2]??0],
@@ -191,7 +191,7 @@ export function buyOwner(state:Progress,key:OwnerUpgrade) {
 export const extraServiceOpen = (state:Progress) => Boolean(state.production && state.levels[0] && state.global>0)
 export const ownerTrayCapacity = (state:Progress) => state.production ? 1+state.owner.carry : 3
 
-export const queueCapacity = (state:Progress) => state.journey ? Math.min(5,1+Number(!state.production && state.global>0)+Math.floor((state.global+6)/10)+state.traffic) : 5
+export const queueCapacity = (state:Progress) => state.journey ? Math.min(5,1+Number(!state.production && state.global>0)+(state.restaurant==='R02'?0:Math.floor((state.global+6)/10))+state.traffic) : 5
 export const stationCapacity = (state:Progress,id:Station) =>
   state.journey ? Math.min(5,queueCapacity(state)+Number(state.levels[id]>=25)) : 5
 export const registerDuration = (state:Progress,id:Station|undefined,cashiers:number) =>
@@ -252,7 +252,7 @@ export const preparationTime = (state:Progress, level:number, assistants:number,
 
 export function staffForStation(state:Progress,id:Station,type:'chefs'|'cashiers') {
   const active = stationIds.filter(station=>state.levels[station]>0)
-  const total = state[type]+buffs(state.global)[type]
+  const total = state[type]+(state.restaurant==='R02'?0:buffs(state.global)[type])
   const index = active.indexOf(id)
   return index<0?0:Math.floor(total/active.length)+Number(index<total%active.length)+Number(state.journey && type==='chefs' && state.levels[id]>=50)
 }
@@ -285,7 +285,7 @@ export function quote(state:Progress,id:Station,quantity:Quantity) {
   let cost = 0, count = 0
   const limit = Math.min(levelCap(state)-level,quantity==='max'?levelCap(state):quantity)
   for(let i=0;i<limit;i++) {
-    const price = state.restaurant==='R02' ? Math.round((id===1?12:10)*1.085**(level+i-1)) : state.production?Math.round(4*1.13**(level+i-1)):upgradeCost(level+i)
+    const price = state.restaurant==='R02' ? Math.round((id===1?12:10)*1.112**(level+i-1)) : state.production?Math.round(4*1.13**(level+i-1)):upgradeCost(level+i)
     if(quantity==='max' && cost+price>state.coins) break
     cost+=price
     count++
@@ -321,12 +321,13 @@ export function buyGlobal(state:Progress) {
   return upgrade
 }
 
-export type Ticket = { id:number; guestId?:number; station:Station; worker:number; portions:number; price:number; time:number; instant:boolean; perfect:boolean; settled:boolean; extraService?:boolean }
+export type Ticket = { id:number; guestId?:number; station:Station; worker:number; portions:number; price:number; time:number; instant:boolean; perfect:boolean; settled:boolean; extraService?:boolean; side?:Station; sidePrice?:number }
 export const TIP_WINDOW = 6.4
-export function assignOrder(state:Progress,station:Station,worker:number,portions:number,time:number,random:()=>number,guestId?:number,extraService=false):Ticket|null {
+export function assignOrder(state:Progress,station:Station,worker:number,portions:number,time:number,random:()=>number,guestId?:number,extraService=false,side?:Station):Ticket|null {
   if(!state.levels[station] || !Number.isInteger(portions) || portions<1 || portions>3) return null
+  if(side!==undefined && (state.restaurant!=='R02' || !state.levels[side] || portions!==2 || side===station)) return null
   const perks = buffs(state.global)
-  return {id:state.nextTicket++,guestId,station,worker,extraService,portions,price:unitPrice(state,state.levels[station],station),time,
+  return {id:state.nextTicket++,guestId,station,worker,extraService,side,sidePrice:side===undefined?undefined:unitPrice(state,state.levels[side],side),portions,price:unitPrice(state,state.levels[station],station),time,
     instant:random()<(state.restaurant==='R02'?0:perks.instant),perfect:random()<(state.restaurant==='R02'?0:perks.perfect),settled:false}
 }
 export function completeOrder(state:Progress,ticket:Ticket,worker:number,time:number) {
@@ -334,7 +335,7 @@ export function completeOrder(state:Progress,ticket:Ticket,worker:number,time:nu
   ticket.settled=true
   if(ticket.extraService) state.extraPaid=ticket.id
   else state.paid[ticket.station]=ticket.id
-  const value = ticket.portions*ticket.price*(ticket.perfect?2:1)
+  const value = ((ticket.portions-Number(ticket.sidePrice!==undefined))*ticket.price+(ticket.sidePrice ?? 0))*(ticket.perfect?2:1)
   const tip = time-ticket.time<=TIP_WINDOW ? Math.max(1,Math.floor(value*buffs(state.global).tip)) : 0
   const amount = value+tip
   state.coins = safeAdd(state.coins,amount)
