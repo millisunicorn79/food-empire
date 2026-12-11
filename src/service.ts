@@ -156,18 +156,28 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
     model.root.rotation.y = angleToward(model.root.rotation.y,angle,dt*16)
     pose(model,time+phase,mode,motion,dt)
   }
+  function faceGuest(guest:Guest,heading:number,dt:number,mode:Pose,distance=0) {
+    const model=guest.model
+    model.root.rotation.y=angleToward(model.root.rotation.y,heading,1-Math.exp(-12*dt))
+    pose(model,time+guest.phase,mode,motion,dt,distance)
+  }
   function walkGuest(guest:Guest,target:Point,dt:number,neighbors:Point[],leaving=false) {
     const {position,rotation}=guest.model.root
+    const {x,z}=position
     const dx=target.x-position.x, dz=target.z-position.z
+    const idle=leaving?'leave':'idle'
     if(Math.hypot(dx,dz)>.007) {
       const heading=Math.atan2(dx,dz)
       const error=Math.atan2(Math.sin(heading-rotation.y),Math.cos(heading-rotation.y))
       if(Math.abs(error)>.48) {
-        face(guest.model,heading,dt,leaving?'leave':'idle',guest.phase)
+        faceGuest(guest,heading,dt,idle)
         return false
       }
     }
-    return move(guest.model,target,dt,leaving?'leave':'walk',neighbors,guest.phase,guest.pace)
+    const step=advance(position,target,dt*guest.pace,neighbors)
+    faceGuest(guest,step.moving?step.angle:rotation.y,dt,
+      step.moving && !leaving?'walk':idle,Math.hypot(position.x-x,position.z-z))
+    return step.arrived
   }
   let ownerLane:Station=0
   type Job={actor:Operator; machine:Lane; extra?:{actor:Operator; machine:Lane}}
@@ -405,7 +415,7 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
         const paying = elapsed<PAYMENT_TIME
         guest.coin.visible = paying
         root.position.y = DECK_Y+(paying?0:Math.sin((elapsed-PAYMENT_TIME)/(CELEBRATION_TIME-PAYMENT_TIME)*Math.PI)*.07*motion)
-        face(guest.model,paying?Math.PI:Math.PI*.73,dt,paying?'pay':'joy',guest.phase)
+        faceGuest(guest,paying?Math.PI:Math.PI*.73,dt,paying?'pay':'joy')
         continue
       }
       guest.coin.visible=false
@@ -457,7 +467,7 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
         guest.bubble.hidden=true
         continue
       }
-      face(guest.model,Math.PI,dt,i===0 && lane.step==='handoff'?'accept':'idle',guest.phase)
+      faceGuest(guest,Math.PI,dt,i===0 && lane.step==='handoff'?'accept':'idle')
       const facing=Math.cos(guest.model.root.rotation.y)<-.97
       guest.bubble.hidden=!facing
       if(i===0) firstReady=facing

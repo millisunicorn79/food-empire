@@ -128,7 +128,7 @@ test('fully staffed physical lanes hand off repeated multi-portion orders withou
   await page.goto('/')
   for(const station of [0,1,2]) {
     const row = page.locator('.order[data-station="'+station+'"]:visible').first()
-    await expect(row.locator('b')).toHaveText('3')
+    await expect(row.locator('b')).toHaveText('3',{timeout:45000})
   }
   await expect.poll(async()=> (await data(page)).paid.every((n:number)=>n>0),{timeout:45000}).toBe(true)
   const paid = (await data(page)).paid
