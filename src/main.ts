@@ -231,7 +231,7 @@ export function start() {
   const service = createService(world.scene,markers,progress,{
     project,
     streetEdge() {
-      return Math.max(8.5,world.camera.right*(1+90/Math.max(stageWidth,1)))
+      return world.camera.right+Math.max(.85,72*world.camera.right/Math.max(stageWidth,1))
     },
     completed(reward,x,z) {
       save()
@@ -704,7 +704,8 @@ export function start() {
   })
   window.addEventListener('pagehide',()=>save(!document.hidden))
   if(profiling) enableProfile(()=>({orders:progress.orders,active:progress.active,
-    phases:stationIds.map(id=>(service.productionAt(id) ?? service.status(id)).phase)}))
+    phases:stationIds.map(id=>(service.productionAt(id) ?? service.status(id)).phase),
+    guests:service.guestTraffic(),cameraRight:world.camera.right,operatorSales:service.operatorSales()}))
   function frame(now:number) {
     const start=profiling?performance.now():0
     let hud=false

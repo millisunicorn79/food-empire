@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Scene } from 'three'
-import { assignOrder, buyGlobal, buyOwner, buyStation, buyTeam, claimRestaurantReward, completionGoals, guestInterval, preparationTime, globalOffer, ownerOffer, stationCapacity, teamOffer, walkSpeed, completeOrder, quantities, quote, readProgress, stationIds, upgradeCost } from '../src/economy.ts'
+import { assignOrder, buyGlobal, buyOwner, buyStation, buyTeam, claimRestaurantReward, completionGoals, guestInterval, preparationTime, portionOdds, registerDuration, unitPrice, globalOffer, ownerOffer, stationCapacity, teamOffer, walkSpeed, completeOrder, quantities, quote, readProgress, stationIds, upgradeCost } from '../src/economy.ts'
 import { StationReservations } from '../src/production.ts'
 import { createService } from '../src/service.ts'
 import { advance, staffRoute } from '../src/routes.ts'
@@ -475,4 +475,116 @@ test('configured operators from 1 through 15 each contribute to paid work',()=>{
     else globalThis.document=priorDocument
     Math.random=priorRandom
   }
+})
+
+test('guests enter and disappear beyond the current camera boundary without yielding back into view',()=>{
+  const priorDocument=globalThis.document, priorRandom=Math.random
+  let rng=253
+  Math.random=()=>((rng=(Math.imul(1664525,rng)+1013904223)>>>0)/2**32)
+  globalThis.document={createElement:testNode}
+  try {
+    const state=readProgress(null,null,null,true)
+    Object.assign(state,{restaurantOpened:true,levels:[25,25,25],traffic:4,chefs:2,global:4})
+    let edge=8.5
+    const service=createService(new Scene(),testNode(),state,{project(){},completed(){},streetEdge:()=>edge},0)
+    let previous=new Map(), spawns=0, exits=0, simultaneous=false, filled=0
+    let clearance=Infinity, closest
+    for(let i=0;i<19000;i++) {
+      if(i===241) edge=15
+      if(i===621) edge=7.5
+      const dt=.065
+      state.active+=dt
+      service.tick(dt)
+      const guests=service.guestTraffic()
+      const current=new Map(guests.map(g=>[g.id,g]))
+      for(const guest of guests) {
+        const last=previous.get(guest.id)
+        assert.ok(guest.z>=1.17)
+        if(last) {
+          assert.ok(Math.hypot(guest.x-last.x,guest.z-last.z)<=.205)
+          if(last.phase==='outbound') assert.ok(guest.x<=last.x+.001)
+        } else {
+          assert.ok(guest.x>=edge-.001)
+          assert.equal(guest.phase,'inbound')
+          spawns++
+        }
+      }
+      for(const last of previous.values()) if(!current.has(last.id)) {
+        assert.equal(last.phase,'outbound')
+        assert.ok(last.x<=-edge+.205)
+        exits++
+      }
+      for(let j=0;j<guests.length;j++) for(let k=j+1;k<guests.length;k++) {
+        const a=guests[j], b=guests[k]
+        const distance=Math.hypot(a.x-b.x,a.z-b.z)
+        if(distance<clearance) {clearance=distance;closest={a,b,i}}
+      }
+      simultaneous ||= guests.some(g=>g.phase==='inbound') && guests.some(g=>g.phase==='outbound')
+      filled=Math.max(filled,...stationIds.map(id=>service.status(id).queue))
+      previous=current
+      if(state.orders>=300 && exits>=280) break
+    }
+    assert.ok(spawns>=300 && exits>=280 && state.orders>=300)
+    assert.ok(simultaneous)
+    assert.equal(filled,5)
+    assert.ok(clearance>=.52,JSON.stringify({clearance,closest}))
+    console.log('Guest flow',state.orders,'paid,',exits,'fully exited, minimum separation',clearance.toFixed(3))
+  } finally {
+    if(priorDocument===undefined) delete globalThis.document
+    else globalThis.document=priorDocument
+    Math.random=priorRandom
+  }
+})
+
+test('customer capacity adds a distinct waiting position, then reuses the service position',()=>{
+  const priorDocument=globalThis.document
+  globalThis.document={createElement:testNode}
+  try {
+    const state=readProgress(null,null,null,true)
+    Object.assign(state,{restaurantOpened:true,levels:[12,0,0],coins:30})
+    const service=createService(new Scene(),testNode(),state,{project(){},completed(){}},0)
+    const advanceUntil=predicate=>{
+      for(let i=0;i<1200 && !predicate();i++) {
+        state.active+=.05
+        service.tick(.05)
+      }
+      assert.ok(predicate())
+    }
+    advanceUntil(()=>service.guestTraffic().some(g=>g.phase==='queue'))
+    assert.equal(service.status(0).queue,1)
+    assert.ok(buyGlobal(state))
+    advanceUntil(()=>service.status(0).queue===2)
+    assert.equal(new Set(service.guestTraffic().map(g=>g.id)).size,service.guestTraffic().length)
+    advanceUntil(()=>state.orders>=2)
+    assert.equal(service.status(0).recoveries,0)
+    assert.ok(service.operatorSales()[0]>=2)
+  } finally {
+    if(priorDocument===undefined) delete globalThis.document
+    else globalThis.document=priorDocument
+  }
+})
+
+test('owner purchases change their respective service calculations',()=>{
+  const state=readProgress(null,null,null,true)
+  Object.assign(state,{levels:[16,16,16],coins:500,orders:20,sold:26})
+  const walk=walkSpeed(state,0)
+  const cook=preparationTime(state,16,0,1,0)
+  const service=registerDuration(state,0,0)
+  const odds=portionOdds(state,16,0).two
+  const unit=unitPrice(state,16,0)
+  assert.ok(buyOwner(state,'pace'))
+  assert.ok(Math.abs(walkSpeed(state,0)/walk-1.2)<1e-8)
+  assert.ok(buyOwner(state,'bake'))
+  assert.ok(Math.abs(cook/preparationTime(state,16,0,1,0)-1.22)<1e-8)
+  assert.ok(buyOwner(state,'serve'))
+  assert.ok(registerDuration(state,0,0)<service)
+  assert.ok(buyOwner(state,'carry'))
+  assert.ok(portionOdds(state,16,0).two>odds)
+  assert.equal(portionOdds(state,16,1).two,odds)
+  assert.ok(buyOwner(state,'value'))
+  assert.ok(unitPrice(state,16,0)>unit)
+  const batch=preparationTime(state,16,0,3,0)
+  assert.ok(buyOwner(state,'output'))
+  assert.ok(preparationTime(state,16,0,3,0)<batch)
+  assert.equal(walkSpeed(state,1),walk)
 })

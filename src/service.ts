@@ -19,7 +19,7 @@ const CELEBRATION_TIME = .36
 const PAYMENT_TIME = .12
 type Guest = {
   model: Person; bubble: HTMLDivElement; count: HTMLElement; gifts: Map<Station,T.Group>; gift?: T.Group; coin: T.Mesh; celebrateUntil: number; id: number; style: number
-  portions: number; active: boolean; turning: boolean; phase: number; approaching:boolean; beyondGate:boolean; street:boolean; pace:number
+  portions: number; active: boolean; turning: boolean; phase: number; approaching:boolean; beyondGate:boolean; exitCrossing:boolean; street:boolean; pace:number
 }
 type Worker = { model: Person; lane: Station; born: number; target: Point; arrived: boolean; route: Point[]; utensil?: T.Group }
 type Operator = { worker:Person; utensil:T.Group; born:number }
@@ -87,7 +87,7 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
     return { utensil,id,x,worker,tray,treats,secondTray,secondTreats,assistant:null,splitSales:0,meter,enabled:false,dedicated:id===0 || !progress.journey,queue:[],departing:[],spawnIn:guestInterval(progress),step:'waiting',timer:0,duration:1,ticket:null,born:-1, reservations:new StationReservations<Guest>(id),finished:[],served:0,recoveries:0 }
   })
 
-  function spawn(lane:Lane, warm = false) {
+  function spawn(lane:Lane) {
     const style = sequence++%VISITOR_VARIANTS
     let guest = guestPool.find(g=>!g.active && g.style===style)
     if(!guest) {
@@ -100,7 +100,7 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
       const coin = cylinder(model.palm,0xf2bc59,0,0,.048,.067,.028,.067)
       coin.rotation.x = Math.PI/2
       coin.visible = false
-      guest = {model,bubble,count:bubble.querySelector('b')!,gifts:new Map(),coin,portions:1,active:false,turning:false,approaching:false,beyondGate:false,street:false,pace:WALK_SPEED,phase:style*.61,celebrateUntil:0,id:0,style}
+      guest = {model,bubble,count:bubble.querySelector('b')!,gifts:new Map(),coin,portions:1,active:false,turning:false,approaching:false,beyondGate:false,exitCrossing:false,street:false,pace:WALK_SPEED,phase:style*.61,celebrateUntil:0,id:0,style}
       guestPool.push(guest)
     }
     if(guest.gift) guest.gift.visible=false
@@ -121,21 +121,20 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
     guest.bubble.dataset.status = 'В очереди'
     guest.bubble.dataset.remaining = ''
     const root = guest.model.root
-    const entrance=lane.x+GUEST_OFFSET
-    root.position.set(warm?entrance:hooks.streetEdge?.(ARRIVAL_STREET_Z) ?? STREET_EDGE,warm?DECK_Y:0,
-      warm ? GUEST_Z+lane.queue.length*QUEUE_GAP : ARRIVAL_STREET_Z)
-    guest.approaching=!warm
-    guest.street=!warm
+    root.position.set(hooks.streetEdge?.(ARRIVAL_STREET_Z) ?? STREET_EDGE,0,ARRIVAL_STREET_Z)
+    guest.approaching=true
+    guest.street=true
     guest.beyondGate=false
+    guest.exitCrossing=false
     guest.pace=WALK_SPEED*(.93+(style%7)*.025)
-    root.rotation.y = Math.PI
+    root.rotation.y=-Math.PI/2
     root.scale.setScalar(1)
     root.visible = true
     guest.id=sequence
     guest.coin.visible = false
     guest.portions = portionsFor(progress,progress.levels[lane.id],Math.random(),lane.id)
     guest.count.textContent = String(guest.portions)
-    guest.bubble.hidden = !warm
+    guest.bubble.hidden = true
     guest.bubble.classList.remove('ordering')
     guest.active = true
     guest.turning = false
@@ -156,6 +155,19 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
   function face(model:Person, angle:number, dt:number, mode:Pose = 'idle', phase=0) {
     model.root.rotation.y = angleToward(model.root.rotation.y,angle,dt*16)
     pose(model,time+phase,mode,motion,dt)
+  }
+  function walkGuest(guest:Guest,target:Point,dt:number,neighbors:Point[],leaving=false) {
+    const {position,rotation}=guest.model.root
+    const dx=target.x-position.x, dz=target.z-position.z
+    if(Math.hypot(dx,dz)>.007) {
+      const heading=Math.atan2(dx,dz)
+      const error=Math.atan2(Math.sin(heading-rotation.y),Math.cos(heading-rotation.y))
+      if(Math.abs(error)>.48) {
+        face(guest.model,heading,dt,leaving?'leave':'idle',guest.phase)
+        return false
+      }
+    }
+    return move(guest.model,target,dt,leaving?'leave':'walk',neighbors,guest.phase,guest.pace)
   }
   let ownerLane:Station=0
   type Job={actor:Operator; machine:Lane; extra?:{actor:Operator; machine:Lane}}
@@ -326,7 +338,7 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
     }
     lane.spawnIn = guestInterval(progress)
     if(progress.journey) lane.spawnIn=0
-    else for(let i=0;i<(id===0?4:2);i++) spawn(lane,true)
+    else lane.spawnIn=.15
     assignStationChefs(animate)
     setStaff(animate)
   }
@@ -368,6 +380,7 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
     const mergingExits:Point[]=[]
     const crossings:Point[]=[]
     const walking:Point[]=[]
+    const incoming:Point[]=[]
     for(const lane of lanes) {
       for(const guest of lane.departing) {
         const position=guest.model.root.position
@@ -376,12 +389,14 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
           mergingExits.push({x:position.x,z:DEPARTURE_STREET_Z})
         }
         // Give the outgoing guest priority through the junction with the arrival path.
-        if(guest.turning && !guest.beyondGate &&
-            position.z>=ARRIVAL_STREET_Z-SEPARATION*2 && position.z<=ARRIVAL_STREET_Z+SEPARATION) {
+        if(guest.exitCrossing && position.z<=ARRIVAL_STREET_Z+SEPARATION) {
           crossings.push({x:position.x,z:ARRIVAL_STREET_Z})
         }
       }
-      for(const guest of lane.queue) if(guest.approaching) walking.push(guest.model.root.position)
+      for(const guest of lane.queue) if(guest.approaching) {
+        walking.push(guest.model.root.position)
+        if(guest.street) incoming.push(guest.model.root.position)
+      }
     }
     for (const guest of lane.departing) {
       const root = guest.model.root
@@ -400,11 +415,21 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
         : !guest.beyondGate ? {x:exitX,z:DEPARTURE_STREET_Z}
         : {x:-(hooks.streetEdge?.(DEPARTURE_STREET_Z) ?? STREET_EDGE),z:DEPARTURE_STREET_Z}
       const merging=guest.turning && !guest.beyondGate
+      const crossingStop=ARRIVAL_STREET_Z-SEPARATION-.05
+      if(merging && !guest.exitCrossing && root.position.z<=crossingStop+.015) {
+        target.z=crossingStop
+        if(root.position.z>=crossingStop-.015 &&
+           incoming.every(other=>other.x<exitX-SEPARATION || other.x>exitX+SEPARATION*1.6)) {
+          guest.exitCrossing=true
+          crossings.push({x:exitX,z:ARRIVAL_STREET_Z})
+          target.z=DEPARTURE_STREET_Z
+        }
+      }
       if(merging && root.position.z<DEPARTURE_MERGE_Z+.01 &&
-         outbound.some(other=>other.x>exitX-SEPARATION && other.x<exitX+SEPARATION*2)) target.z=DEPARTURE_MERGE_Z
+         outbound.some(other=>other.x>exitX-SEPARATION && other.x<exitX+SEPARATION*2)) target.z=Math.min(target.z,DEPARTURE_MERGE_Z)
       const ahead=guest.beyondGate?[...outbound,...mergingExits]:merging?
         lane.departing.filter(other=>other.turning && !other.beyondGate).map(other=>other.model.root.position):positions
-      const arrived = move(guest.model,target,dt,'leave',ahead,guest.phase,guest.pace)
+      const arrived = guest.beyondGate && root.position.x<=target.x || walkGuest(guest,target,dt,ahead,true)
       root.position.y=DECK_Y*(1-T.MathUtils.smoothstep(root.position.z,GATE_Z, GATE_Z+.5))
       if(!arrived) continue
       if(!guest.turning) { guest.turning=true; lane.reservations.clearCrossing(guest); continue }
@@ -420,22 +445,27 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
       const entrance= x+GUEST_OFFSET
       if(guest.approaching) {
         const target = guest.street ? {x:entrance,z:ARRIVAL_STREET_Z} : {x:entrance,z:GATE_Z}
-        if(move(guest.model,target,dt,'walk',guest.street?[...walking,...crossings]:walking,guest.phase,guest.pace)) {
+        if(walkGuest(guest,target,dt,guest.street?[...walking,...crossings]:walking)) {
           if(guest.street) guest.street=false
           else guest.approaching=false
         }
         guest.model.root.position.y=DECK_Y*(1-T.MathUtils.smoothstep(guest.model.root.position.z,GATE_Z,GATE_Z+.5))
         continue
       }
-      const reached = move(guest.model,{x:entrance,z:GUEST_Z+i*QUEUE_GAP},dt,'walk',positions,guest.phase,guest.pace)
-      if(reached) guest.bubble.hidden=false
-      if(reached) face(guest.model,Math.PI,dt,i===0 && lane.step==='handoff'?'accept':'idle',guest.phase)
-      if(i===0) firstReady = reached
+      const reached = walkGuest(guest,{x:entrance,z:GUEST_Z+i*QUEUE_GAP},dt,positions)
+      if(!reached) {
+        guest.bubble.hidden=true
+        continue
+      }
+      face(guest.model,Math.PI,dt,i===0 && lane.step==='handoff'?'accept':'idle',guest.phase)
+      const facing=Math.cos(guest.model.root.rotation.y)<-.97
+      guest.bubble.hidden=!facing
+      if(i===0) firstReady=facing
     }
     const front = lane.queue[0]
     const frontMovedOut = !lane.reservations.crossing
     const entry=hooks.streetEdge?.(ARRIVAL_STREET_Z) ?? STREET_EDGE
-    const atEntry = positions.some(p=>Math.hypot(p.x-entry,p.z-ARRIVAL_STREET_Z)<SEPARATION+.08)
+    const atEntry = incoming.some(p=>Math.hypot(p.x-entry,p.z-ARRIVAL_STREET_Z)<SEPARATION+.08)
     lane.spawnIn -= dt
     if(lane.spawnIn<=0 && lane.queue.length<stationCapacity(progress,id) && !atEntry && time>=streetArrivalAt) {
       spawn(lane)
@@ -644,6 +674,13 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
 
   return {
     open, setStaff,
+    guestTraffic() {
+      return lanes.flatMap(lane=>[...lane.queue,...lane.departing].map(guest=>({
+        id:guest.id, lane:lane.id, x:guest.model.root.position.x, z:guest.model.root.position.z,
+        phase:lane.departing.includes(guest)?(guest.beyondGate?'outbound':'leaving'):
+          guest.approaching?(guest.street?'inbound':'approach'):'queue',
+      })))
+    },
     operatorSales:()=>operators.map(actor=>servedByOperator.get(actor) ?? 0),
     showOwner() { lanes[0].worker.root.visible=true },
     status(id:Station) {
