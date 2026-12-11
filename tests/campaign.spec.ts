@@ -74,3 +74,26 @@ test('Mint Bay safeguards group levels, creates mixed orders, and archives compl
   expect(profile.rewards[0]).toMatchObject({restaurant:'R02',coins:380})
   expect(profile.crystals).toBe(10)
 })
+
+test('retry after a failed R02 asset load preserves the committed transition',async({page})=>{
+  await page.addInitScript(({slot,saved})=>{
+    if(!localStorage.getItem(slot)) localStorage.setItem(slot,JSON.stringify(saved))
+  },{slot,saved})
+  await page.goto('/?kitchen=shared')
+  await page.locator('#level-up').click()
+  const mainBundle='**/assets/main-*.js'
+  await page.route(mainBundle,route=>route.abort())
+  await page.locator('#confirm-transition').click()
+  await expect(page.locator('#startup-retry')).toBeVisible({timeout:30000})
+  const archive=await page.evaluate(({slot,campaign})=>({
+    shift:JSON.parse(localStorage.getItem(slot)!),
+    profile:JSON.parse(localStorage.getItem(campaign)!),
+  }),{slot,campaign})
+  expect(archive).toMatchObject({shift:{levels:[25,25,25],coins:60,rewardClaimed:true},
+    profile:{current:'R02',crystals:10,completed:[{restaurant:'R01'}]}})
+  await page.unroute(mainBundle)
+  await page.locator('#startup-retry').click()
+  await expect(page.locator('.brand h1')).toHaveText('Мятная бухта')
+  await expect(page.locator('#open-restaurant')).toBeVisible()
+  expect(await page.evaluate(key=>JSON.parse(localStorage.getItem(key)!),campaign)).toEqual(archive.profile)
+})
