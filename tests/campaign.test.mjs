@@ -1,0 +1,47 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {readProgress} from '../src/economy.ts'
+import {campaignKey, readCampaign, recoverTransition, r01Transition, transitionKey, transitionR01} from '../src/campaign.ts'
+import {restaurantCatalog} from '../src/restaurant-catalog.ts'
+
+const key='shift'
+function storage(shift) {
+  const values=new Map([[key,JSON.stringify(shift)]])
+  return {
+    getItem: id=>values.get(id) ?? null,
+    setItem:(id,value)=>values.set(id,value),
+    removeItem:id=>values.delete(id),
+  }
+}
+function finished() {
+  return {...readProgress(null,null,null,true), restaurantOpened:true, levels:[25,25,25], global:4,
+    orders:22,sold:22,lifetime:360,coins:35,rewardClaimed:true}
+}
+test('campaign exposes 42 stable IDs across six worlds and gates LEVEL UP',()=>{
+  assert.equal(restaurantCatalog.length,42)
+  assert.equal(new Set(restaurantCatalog.map(venue=>venue.id)).size,42)
+  assert.equal(new Set(restaurantCatalog.map(venue=>venue.world)).size,6)
+  assert.equal(r01Transition({...finished(),levels:[14,14,14]}).visible,false)
+  assert.equal(r01Transition({...finished(),levels:[15,15,15]}).ready,false)
+  assert.equal(r01Transition({...finished(),coins:34}).ready,false)
+  assert.equal(r01Transition(finished()).ready,true)
+})
+test('completed spec12 save transitions once and interruption replays exact balances',()=>{
+  const disk=storage(finished())
+  const initial=disk.getItem(key)
+  const write=disk.setItem
+  disk.setItem=(id,value)=>{
+    if(id===key) throw Error('interrupted')
+    write(id,value)
+  }
+  assert.throws(()=>transitionR01(disk,key,initial),/interrupted/)
+  assert.ok(disk.getItem(transitionKey(key)))
+  disk.setItem=write
+  recoverTransition(disk,key)
+  assert.equal(disk.getItem(transitionKey(key)),null)
+  assert.equal(JSON.parse(disk.getItem(key)).coins,0)
+  assert.equal(readCampaign(disk.getItem(campaignKey(key))).crystals,10)
+  assert.equal(transitionR01(disk,key,disk.getItem(key)),false)
+  recoverTransition(disk,key)
+  assert.equal(readCampaign(disk.getItem(campaignKey(key))).rewards.length,1)
+})

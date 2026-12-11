@@ -1,3 +1,4 @@
+import { restaurants, r01Transition } from './campaign.ts'
 import { enableProfile, profileFrame, profiling } from './performance.ts'
 import * as T from 'three'
 import { buyGlobal, buyOwner, buyStation, buyTeam, checkpoint, claimRestaurantReward, extraServiceOpen, globalOffer, grantOffline, incomePerMinute, LEGACY_KEY, levelCap, GROUP_MILESTONES, MILESTONES, nextRestaurant, ownerOffer, ownerTrayCapacity, ownerUpgrades, portionOdds, PREVIOUS_KEY, preparationTime, quantities, quote, readProgress, restaurantProgress, restaurantTier, SAVE_KEY as ORIGINAL_SAVE_KEY, staffForStation, stationIds, stations, stationStats, team, teamOffer, unitPrice, type OwnerUpgrade, type Quantity, type Station, type TeamUpgrade } from './economy.ts'
@@ -76,7 +77,7 @@ export function start() {
   let quantity:Quantity = 1
   let paused = false
   let time = 0
-  let panel: 'stations'|'team'|'settings'|'progress'|'offline'|'finale'|'opening' = 'stations'
+  let panel: 'stations'|'team'|'settings'|'progress'|'offline'|'finale'|'opening'|'transition' = 'stations'
   let stageWidth = stage.clientWidth, stageHeight = stage.clientHeight
   const body = get('panel-body')
   const pins:HTMLButtonElement[] = []
@@ -332,6 +333,7 @@ export function start() {
   function update(refreshPanel = false) {
     get('coins').textContent = progress.coins<100000 ? format(progress.coins) : brief.format(progress.coins)
     balance.title = format(progress.coins)+' монет'
+    get('level-up').hidden=!r01Transition(progress).visible
     refreshHud()
     const ending = progress.orders%10===1 && progress.orders%100!==11 ? 'заказ' : [2,3,4].includes(progress.orders%10) && ![12,13,14].includes(progress.orders%100) ? 'заказа' : 'заказов'
     get('sales').textContent = `${format(progress.orders)} ${ending}`
@@ -546,6 +548,14 @@ export function start() {
       get('panel-title').textContent = 'Развитие'
       get('panel-description').textContent = 'Станции и улучшения определяют прогресс заведения'
       body.innerHTML = perkMarkup(progress,coin)
+    } else if (panel==='transition') {
+      const offer=r01Transition(progress)
+      get('panel-title').textContent='LEVEL UP'
+      get('panel-description').textContent=`Сладкий причал · ${Math.floor(offer.percent)}% завершено`
+      body.innerHTML=`<div class="campaign-venues">${Object.values(restaurants).map(venue=>`<figure><img src="${venue.thumbnail}" alt=""><figcaption>${venue.name}</figcaption></figure>`).join('')}</div>
+        <ul class="campaign-checks">${offer.checks.map(check=>`<li>${check.met?'✓':'○'} ${check.label}</li>`).join('')}</ul>
+        <p>Переход · ${offer.fee} монет. Награда · ${offer.reward} монет и ${offer.crystals} кристаллов.</p>
+        <p>Мятная бухта откроется после готовности следующей сборки.</p>`
     } else if (panel==='offline') {
       get('panel-title').textContent = 'С возвращением'
       get('panel-description').textContent = 'Доход рассчитан по выручке перед уходом'
@@ -598,6 +608,7 @@ export function start() {
       finishIfReady()
     }
   })
+  get('level-up').addEventListener('click',()=>showPanel('transition'))
   dialog.addEventListener('cancel',event=>{if(panel==='opening') event.preventDefault()})
   dialog.addEventListener('click',event=>{ if(event.target===dialog && panel!=='opening') dialog.close() })
   get('zoom').addEventListener('click',()=>{

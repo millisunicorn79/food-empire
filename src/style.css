@@ -242,3 +242,10 @@ progress::-moz-progress-bar { background: #569e71; border-radius: 999px }
 @keyframes tutorial-point { 50% { translate:0 -5px } }
 @media (prefers-reduced-motion:reduce) { .tutorial-target::before { animation:none } }
 #first-crate.locked .pin-name { display:none }
+
+#level-up[hidden] { display: none; }
+#level-up { padding: .3rem .6rem; font-size: .73rem; white-space: nowrap; }
+.campaign-venues { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+.campaign-venues figure { margin: 0; font-weight: 700; }
+.campaign-venues img { display: block; width: 100%; aspect-ratio: 2; object-fit: cover; border-radius: .75rem; }
+.campaign-checks { list-style: none; padding: 0; line-height: 1.65; }
