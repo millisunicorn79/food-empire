@@ -203,7 +203,11 @@ export function start() {
         {transform:`translate(${dx*.5+(i-2)*9}px,${dy*.54-37}px) scale(.96)`,opacity:1,offset:.65},
         {transform:`translate(${dx}px,${dy}px) scale(.55)`,opacity:.25},
       ],{delay:i*44,duration:660,easing:'cubic-bezier(.12,.54,.36,1)',fill:'both'})
-      animation.finished.then(()=>{ releaseEffect(spark,coinPool); if(i===4) flashBalance() },()=>releaseEffect(spark,coinPool))
+      animation.finished.then(()=>{
+        animation.cancel()
+        releaseEffect(spark,coinPool)
+        if(i===4) flashBalance()
+      },()=>releaseEffect(spark,coinPool))
     }
   }
 
