@@ -1,3 +1,5 @@
+import { bay } from './bay.ts'
+import { bayPortion } from './bay-models.ts'
 import * as T from 'three'
 import { assignOrder, buffs, completeOrder, extraServiceOpen, guestInterval, ownerTrayCapacity, portionsFor, preparationTime, registerDuration, stationCapacity, stationIds, staffForStation, stations, walkSpeed, type Progress, type Station, type Ticket } from './economy.ts'
 import { bakedDonut, batchRigid, box, cylinder, group } from './models.ts'
@@ -41,6 +43,7 @@ export const R01_STAFF={maxOperators:4}
 
 export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progress, hooks:Hooks, motion:number,
   staffing:{maxOperators:number; diagnosticOperators?:number}=R01_STAFF) {
+  const mintBay=progress.restaurant==='R02'
   let sequence = 0
   const guestPool: Guest[] = []
   let time = 0
@@ -79,6 +82,7 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
       const tray = group(scene)
       cylinder(tray,0xffe7b6,0,-.013,0,.235,.034,.18)
       const treats = Array.from({length:3},(_,i) => {
+        if(mintBay) return bayPortion(tray,(i-1)*.145,.044,(i%2-.5)*.13,.052,id)
         const treat = bakedDonut(tray,(i-1)*.111,.044,(i%2-.5)*.10,.066,stations[id].color)
         treat.rotation.x = -Math.PI/2
         return treat
@@ -127,14 +131,16 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
       const gift = group(guest.model.grip,0,.012,.06)
       gift.rotation.x = -.62
       for(let i=0;i<3;i++) {
-        bakedDonut(gift,(i-1)*.11,.055*i,-.028*i,.075,stations[lane.id].color)
+        if(mintBay) bayPortion(gift,(i-1)*.15,.055*i,-.028*i,.053,lane.id)
+        else bakedDonut(gift,(i-1)*.11,.055*i,-.028*i,.075,stations[lane.id].color)
       }
       guest.gifts.set(lane.id,gift)
       guest.gift=gift
     }
     guest.bubble.dataset.station = String(lane.position)
     guest.bubble.dataset.flavor = String(lane.id)
-    guest.bubble.title = stations[lane.id].subtitle
+    guest.bubble.title = mintBay ? bay.modules[lane.id].subtitle : stations[lane.id].subtitle
+    if(mintBay) guest.bubble.querySelector('img')!.src=bay.modules[lane.id].icon
     guest.bubble.dataset.status = 'В очереди'
     guest.bubble.dataset.remaining = ''
     guest.bubble.dataset.ticket = ''
@@ -204,7 +210,7 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
   const servedByOperator=new Map<Operator,number>()
   const lastAssigned=new Map<Operator,number>()
   const requestedOperators=()=>Math.min(staffing.maxOperators,
-    staffing.diagnosticOperators ?? 1+progress.chefs+buffs(progress.global).chefs)
+    staffing.diagnosticOperators ?? 1+progress.chefs+(mintBay?Number(progress.global>=2)+Number(progress.global>=8):buffs(progress.global).chefs))
 
   function updateOperators(animate:boolean) {
     for(let index=operators.length;index<requestedOperators();index++) {
@@ -235,16 +241,21 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
 
   const isPending=(lane:Lane)=>lane.ready && lane.ticket && !lane.reservations.crossing && !assignments.has(lane.position)
 
+  const compatible=(machine:Lane, task:Lane)=>!mintBay || bay.modules[machine.id].group===bay.modules[task.id].group
+
   function dispatch() {
     const pending=lanes.filter(isPending)
       .sort((a,b)=>a.ticket!.id-b.ticket!.id)
     const free=availableMachines()
     for(const actor of availableActors()) {
       if(!pending.length || !free.length) break
-      const task=pending.shift()!
+      const index=pending.findIndex(task=>free.some(machine=>compatible(machine,task)))
+      if(index<0) break
+      const [task]=pending.splice(index,1)
       free.sort((a,b)=>Math.abs(a.x-task.x)-Math.abs(b.x-task.x))
       lastAssigned.set(actor,time)
-      assignments.set(task.position,{actor,machine:free.shift()!})
+      const [machine]=free.splice(free.findIndex(machine=>compatible(machine,task)),1)
+      assignments.set(task.position,{actor,machine})
     }
   }
 
@@ -547,7 +558,7 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
         const portions=lane.ticket?.portions ?? 1
         const work={x:(job?.machine.x ?? x)+CHEF_OFFSET,z:WORK_Z}
         if(job && portions>1 && !job.extra && !lanes.some(isPending)) {
-          const actor=availableActors()[0], machine=availableMachines()[0] ?? job.machine
+          const actor=availableActors()[0], machine=availableMachines().find(machine=>compatible(machine,lane)) ?? job.machine
           if(actor && machine) {
             lastAssigned.set(actor,time)
             job.extra={actor,machine}
@@ -566,7 +577,7 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
             lane.assistant=helpers.find(helper=>helper.lane===id && helper.arrived) ?? null
           }
           setStep(lane,'cook',lane.ticket?.instant ? .08 : preparationTime(progress,progress.levels[id],stationChefs,
-            Math.max(1,front.portions-Number(!!job?.extra)),effortId))
+            Math.max(1,front.portions-Number(!!job?.extra)),effortId,id))
         }
         break
       }
@@ -702,7 +713,7 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
     if(!lane.meter.hidden) {
       const prepared=Math.min(1,lane.timer/lane.duration)
       lane.meter.style.setProperty('--progress',`${prepared*360}deg`)
-      const label=recipes[id].steps[productionStep(prepared)]
+      const label=(mintBay?bay.modules[id].steps:recipes[id].steps)[productionStep(prepared)]
       if(lane.meter.dataset.operation!==label) lane.meter.dataset.operation=label
     }
     if (!progress.production && lane.dedicated && lane.born>=0) appearance(worker,lane.born)

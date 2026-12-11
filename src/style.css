@@ -249,3 +249,5 @@ progress::-moz-progress-bar { background: #569e71; border-radius: 999px }
 .campaign-venues figure { margin: 0; font-weight: 700; }
 .campaign-venues img { display: block; width: 100%; aspect-ratio: 2; object-fit: cover; border-radius: .75rem; }
 .campaign-checks { list-style: none; padding: 0; line-height: 1.65; }
+#game.venue-leaving { animation: venue-exit .56s ease-in both; pointer-events: none; }
+@keyframes venue-exit { from { opacity: 1; } to { opacity: 0; } }

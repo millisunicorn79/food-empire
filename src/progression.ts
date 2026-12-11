@@ -10,6 +10,16 @@ export function duration(seconds:number) {
   return hours>0 ? `${hours} ч ${minutes} мин` : minutes>0 ? `${minutes} мин ${whole%60} с` : `${whole} с`
 }
 export function goal(state:Progress) {
+  if(state.restaurant==='R02') {
+    if(nextRestaurant(state)) return 'Мятная бухта завершена'
+    if(!state.restaurantOpened) return 'Откройте Мятную бухту'
+    if(!state.levels[0]) return 'Распакуйте мятную витрину'
+    if(!state.levels[1]) return 'Откройте вафельницу · 8 заказов'
+    if(!state.levels[2]) return 'Откройте холодную линию · 24 заказа'
+    if(state.levels[0]<50 || state.levels[1]<50) return 'Развивайте обе группы до уровня 50'
+    if(state.global<perkCap(state)) return `Улучшения ресторана · ${state.global}/${perkCap(state)}`
+    return 'Достигните целей выручки и заказов'
+  }
   if(nextRestaurant(state)) return 'Пончиковая завершена'
   if(!state.restaurantOpened) return 'Откройте «Сладкий причал»'
   if(!state.levels[0]) return 'Распакуйте первую печь'
@@ -83,7 +93,7 @@ export function perkMarkup(state:Progress,coin:string) {
       <button id="buy-perk" class="buy" ${next.affordable?'':'disabled'}>${coin}${money(next.cost)}</button>
     </article>`:`<div class="progress-done">${icon('check')} Все ${perkCap(state)} улучшений куплены.</div>`}
     ${nextRestaurant(state)?'<button id="open-finale" class="setting-row">Итоги пончиковой</button>':''}
-    ${state.journey ? `<small>Цели R01 · ${state.production?'3 модуля · группа уровня 25 · 4 улучшения':'3 печи уровня 100 · 30 улучшений'} · ${completionGoals(state).orders} заказов · ${money(completionGoals(state).revenue)} выручки · ${money(completionGoals(state).reserve)} в кассе.</small>` : ''}`
+    ${state.restaurant==='R02'?'<small>Цели R02 · две группы уровня 50 · три модуля · 10 улучшений.</small>':state.journey ? `<small>Цели R01 · ${state.production?'3 модуля · группа уровня 25 · 4 улучшения':'3 печи уровня 100 · 30 улучшений'} · ${completionGoals(state).orders} заказов · ${money(completionGoals(state).revenue)} выручки · ${money(completionGoals(state).reserve)} в кассе.</small>` : ''}`
 }
 
 export function finaleMarkup(state:Progress) {
@@ -92,9 +102,10 @@ export function finaleMarkup(state:Progress) {
     ['Выручка',money(state.lifetime)],['Чаевые',money(state.tips)],['Офлайн',money(state.offline)],
   ]
   const next = nextRestaurant(state)!
-  return `<div class="finale-hero"><img src="/donut.svg" alt=""><b>100%</b><span>Сладкий причал</span></div>
+  return `<div class="finale-hero"><img src="${state.restaurant==='R02'?'/mint-scoop.svg':'/donut.svg'}" alt=""><b>100%</b><span>${state.restaurant==='R02'?'Мятная бухта':'Сладкий причал'}</span></div>
     <div class="result-grid">${values.map(([label,value])=>`<div><small>${label}</small><b>${value}</b></div>`).join('')}</div>
     <p class="next-venue" data-next-restaurant="${next.id}">${icon('check')} ${state.rewardClaimed ? `Награда за завершение +${completionGoals(state).reward} монет` : 'Все цели пончиковой выполнены'}</p>
+    ${state.restaurant==='R02'?'<p>Доступный тестовый контент завершён. R03 запланирован.</p>':''}
     <button id="end-finale" class="buy wide-buy">Продолжить смену</button>`
 }
 export function offlineMarkup(state:Progress,coin:string) {

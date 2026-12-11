@@ -1,3 +1,5 @@
+import { bay } from './bay.ts'
+import { bayFixture, bayPortion } from './bay-models.ts'
 import { profileWorld, profiling } from './performance.ts'
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
@@ -23,7 +25,7 @@ function pane(parent:T.Group,x:number,y:number,z:number,w:number,h:number,d:numb
   return panel
 }
 
-export function createWorld(host: HTMLElement) {
+export function createWorld(host: HTMLElement, mintBay=false) {
   let renderer:T.WebGLRenderer
   try {
     renderer = new T.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
@@ -90,7 +92,7 @@ export function createWorld(host: HTMLElement) {
   new ResizeObserver(resize).observe(host)
   resize()
 
-  const animatePier = createPier(scene)
+  const animatePier = createPier(scene,mintBay)
 
   let extraCounter:T.Group|undefined
   function openExtraCounter() {
@@ -107,11 +109,12 @@ export function createWorld(host: HTMLElement) {
 
   const equipment = stationIds.map(i => {
     const x = LANE_X[i]
-    const color = stations[i].color
+    const station = mintBay ? bay.modules[i] : stations[i]
+    const color = station.color
     const fixtures = group(scene,x,DECK_Y,0)
     const stand = group(fixtures,0,0,COUNTER_Z)
     const register = counter(stand,2.4,color)
-    sign(stand,i===0?'ВЫДАЧА':stations[i].title.toUpperCase(),0,.5,.55,1.4,.34)
+    sign(stand,i===0?'ВЫДАЧА':station.title.toUpperCase(),0,.5,.55,1.4,.34)
     sign(stand,'ВЫДАЧА',0,.52,-.53,1.35,.32).rotation.y = Math.PI
     const oven = group(fixtures,0,0,OVEN_Z)
     const cooking = group(oven,.57,1.065,.08)
@@ -121,6 +124,7 @@ export function createWorld(host: HTMLElement) {
     light.position.set(-.37,1.084,-.605)
     oven.add(light)
     const batch = [0,1,2].map(n=>[0xf2b65f,color].map(frosting=>{
+      if(mintBay) return bayPortion(cooking,(n-1)*.142,.052,(n%2-.5)*.123,.059,i,frosting===color)
       const portion=bakedDonut(cooking,(n-1)*.142,.052,(n%2-.5)*.123,.059,frosting,true)
       portion.rotation.x=-Math.PI/2
       return portion
@@ -131,7 +135,8 @@ export function createWorld(host: HTMLElement) {
     light.visible=false
     const variants = new Map<number,T.Group>()
     const standard = group(oven)
-    buildOven(standard,color,0)
+    if(mintBay) bayFixture(standard,i,0)
+    else buildOven(standard,color,0)
     batchRigid(standard,true)
     variants.set(0,standard)
     const mat = group(stand,0,0,.98)
@@ -153,7 +158,7 @@ export function createWorld(host: HTMLElement) {
       return hinge
     })
     batchRigid(crate)
-    const label=sign(crate,'ПЕЧЬ',0,.43,.439,.66,.23)
+    const label=sign(crate,mintBay?'МОДУЛЬ':'ПЕЧЬ',0,.43,.439,.66,.23)
     label.rotation.y=0
     const trimParent=register.trim.parent!
     trimParent.remove(register.trim)
@@ -203,7 +208,8 @@ export function createWorld(host: HTMLElement) {
       item.tier=tier
       if(!item.variants.has(tier)) {
         const variant = group(item.oven)
-        buildOven(variant,stations[id].color,tier)
+        if(mintBay) bayFixture(variant,id,tier)
+        else buildOven(variant,stations[id].color,tier)
         batchRigid(variant,true)
         item.variants.set(tier,variant)
       }

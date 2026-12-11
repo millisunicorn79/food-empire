@@ -17,7 +17,7 @@ const palette = {
 }
 const greens = [0x49845d, 0x619c67, 0x86b46a, 0xafca75]
 
-export function createPier(scene: T.Scene) {
+export function createPier(scene: T.Scene,mintBay=false) {
   const scenery = group(scene)
   const water = new T.Mesh(new T.PlaneGeometry(90, 90), new T.ShaderMaterial({
     uniforms: { time: { value: 0 }, shore: { value: shoreZ } },
@@ -95,10 +95,20 @@ export function createPier(scene: T.Scene) {
     box(gate, palette.cream, x, 1.71, 0, .30, .12, .29)
   }
   box(gate, palette.mint, 0, 1.71, 0, 9.44, .16, .15)
-  const title = sign(gate,'СЛАДКИЙ ПРИЧАЛ',0,1.78,-.13,3.04,.49)
+  const title = sign(gate,mintBay?'МЯТНАЯ БУХТА':'СЛАДКИЙ ПРИЧАЛ',0,1.78,-.13,3.04,.49)
   title.rotation.set(-.65, Math.PI, 0, 'YXZ')
-  const pastry = donut(gate, 0, 2.18, -.07, .23, 0xf19aa7)
-  pastry.rotation.x = -Math.PI / 2.6
+  if(mintBay) {
+    for(const x of [-3.65,3.65]) {
+      box(gate,0x71aa96,x,1.44,.2,.9,.13,.8)
+      for(const dx of [-.32,.32]) cylinder(gate,0xffe6b7,x+dx,.73,.48,.07,1.45,.07)
+      for(let i=0;i<5;i++) box(gate,i%2?0xa9d9c7:0xffeac8,x+(i-2)*.18,1.40,.61,.18,.11,.14)
+    }
+    cylinder(gate,0xd3a16e,0,2.07,-.09,.16,.34,.055)
+    oval(gate,0xa9e0ca,0,2.29,-.09,.19,.16,.17)
+  } else {
+    const pastry = donut(gate, 0, 2.18, -.07, .23, 0xf19aa7)
+    pastry.rotation.x = -Math.PI / 2.6
+  }
   for (let i = -4; i <= 4; i++) {
     if (Math.abs(i) < 2) continue
     const tile = box(gate, i % 2 ? palette.coral : palette.cream, i, 1.53, -.13, .33, .22, .09)

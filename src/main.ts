@@ -1,4 +1,5 @@
-import { restaurants, r01Transition } from './campaign.ts'
+import { bay } from './bay.ts'
+import { bayShiftKey, campaignKey, readCampaign, recoverTransition, restaurants, r01Transition, transitionR01 } from './campaign.ts'
 import { enableProfile, profileFrame, profiling } from './performance.ts'
 import * as T from 'three'
 import { buyGlobal, buyOwner, buyStation, buyTeam, checkpoint, claimRestaurantReward, extraServiceOpen, globalOffer, grantOffline, incomePerMinute, LEGACY_KEY, levelCap, GROUP_MILESTONES, MILESTONES, nextRestaurant, ownerOffer, ownerTrayCapacity, ownerUpgrades, portionOdds, PREVIOUS_KEY, preparationTime, quantities, quote, readProgress, restaurantProgress, restaurantTier, SAVE_KEY as ORIGINAL_SAVE_KEY, staffForStation, stationIds, stations, stationStats, team, teamOffer, unitPrice, type OwnerUpgrade, type Quantity, type Station, type TeamUpgrade } from './economy.ts'
@@ -29,18 +30,31 @@ function load(key:string) {
   try { return localStorage.getItem(key) } catch { return null }
 }
 const isolatedKitchen=new URLSearchParams(location.search).get('kitchen')==='shared'
-const SAVE_KEY=isolatedKitchen?'food-empire.r01-shared.v1':ORIGINAL_SAVE_KEY
+const sourceShiftKey=isolatedKitchen?'food-empire.r01-shared.v1':ORIGINAL_SAVE_KEY
+try { recoverTransition(localStorage,sourceShiftKey) } catch { /* The journal is replayed on the next launch. */ }
+const campaign=readCampaign(load(campaignKey(sourceShiftKey)))
+const mintBay=campaign?.current==='R02'
+const SAVE_KEY=mintBay?bayShiftKey(sourceShiftKey):sourceShiftKey
+let transitioning=false
 let lastSaved=load(SAVE_KEY)
 let stale=false
-const previous=isolatedKitchen?null:load(PREVIOUS_KEY)
-const legacy=isolatedKitchen?null:load(LEGACY_KEY)
-const progress = readProgress(lastSaved,previous,legacy,true)
+const previous=isolatedKitchen || mintBay?null:load(PREVIOUS_KEY)
+const legacy=isolatedKitchen || mintBay?null:load(LEGACY_KEY)
+const progress = readProgress(lastSaved,previous,legacy,true,mintBay?'R02':undefined)
+const venue=mintBay?restaurants.R02:restaurants.R01
+const menu=mintBay?bay.modules:stations
+const foodIcon=(id:Station)=>mintBay?bay.modules[id].icon:'/donut.svg'
+if(mintBay && !lastSaved) {
+  progress.sound=campaign.settings.sound
+  progress.tutorialSkipped=true
+}
 const source=lastSaved ?? previous ?? legacy
 if(!isolatedKitchen && !progress.production && source!==null && load('food-empire.spec8.backup')===null) {
   try { localStorage.setItem('food-empire.spec8.backup',source) } catch { /* Continue using the compatible slot. */ }
 }
 const audio = createAudio(()=>progress.sound)
 function slotIsCurrent() {
+  if(transitioning) return false
   if(!stale && load(SAVE_KEY)===lastSaved) return true
   if(!stale) {
     stale=true
@@ -71,7 +85,18 @@ function notify(text:string) {
 }
 
 export function start() {
-  const world = createWorld(stage)
+  const world = createWorld(stage,mintBay)
+  if(mintBay) {
+    document.querySelector('.brand h1')!.textContent=venue.name
+    document.querySelector<HTMLImageElement>('.brand img')!.src=foodIcon(0)
+    document.querySelector('.progress-top strong')!.textContent='Мороженое и вафли'
+    stage.setAttribute('aria-label','Трёхмерная Мятная бухта')
+    const gems=document.createElement('span')
+    gems.className='balance'
+    gems.textContent=`◆ ${campaign.crystals}`
+    gems.setAttribute('aria-label',`Кристаллы: ${campaign.crystals}`)
+    balance.after(gems)
+  }
   if(extraServiceOpen(progress)) world.openExtraCounter()
 
   let quantity:Quantity = 1
@@ -105,7 +130,7 @@ export function start() {
     const offer=quote(progress,id,quantity)
     const active=document.activeElement as HTMLElement|null
     const focusTarget=stationCard.contains(active)?active?.dataset.focus:undefined
-    stationCard.innerHTML=`<header><span class="food-icon"><img src="/donut.svg" alt=""></span><div><strong>${progress.production?'Пончики':stations[id].title}</strong><small>${progress.production?'Общий уровень группы':stations[id].subtitle}</small></div>
+    stationCard.innerHTML=`<header><span class="food-icon"><img src="${foodIcon(id)}" alt=""></span><div><strong>${progress.production && !mintBay?'Пончики':menu[id].title}</strong><small>${progress.production && !mintBay?'Общий уровень группы':menu[id].subtitle}</small></div>
       <span class="station-ring" style="--level:${level/levelCap(progress)*100}%" aria-label="Уровень ${level} из ${levelCap(progress)}">${level}</span>
       <button type="button" class="icon-button" data-focus="close" aria-label="Закрыть карточку">${icon('close')}</button></header>
       <div class="station-stats" data-local-details>${comparisonText(id,offer)}</div>
@@ -268,7 +293,7 @@ export function start() {
   const action = (id:Station) => {
     if(!slotIsCurrent() || unpacking.has(id)) return
     const opening = progress.levels[id]===0
-    const oldTier = stationStats(progress.levels[id],progress).tier
+    const oldTier = stationStats(progress.levels[id],progress,id).tier
     const oldStage = restaurantTier(progress)
     const purchased = buyStation(progress,id,quantity)
     if(!purchased) return
@@ -276,28 +301,28 @@ export function start() {
       world.setStation(id,true,time)
       unpacking.set(id,{start:time,particles:false})
     }
-    const tier = stationStats(purchased.target,progress).tier
-    for(const slot of stationIds) if(slot===id || (!opening && progress.production && progress.levels[slot])) world.setTier(slot,tier,time)
+    const tier = stationStats(purchased.target,progress,id).tier
+    for(const slot of stationIds) if(slot===id || (!opening && progress.production && progress.levels[slot] && (!mintBay || bay.modules[slot].group===bay.modules[id].group))) world.setTier(slot,tier,time)
     save()
     update(true)
     if(!opening) burst(id)
     if(!opening && oldTier<tier) service.setStaff(true)
-    notify(opening ? `Распаковываем «${stations[id].title}»` :
-      purchased.maxReward ? `${stations[id].title} · MAX · +${purchased.maxReward} монет` :
-      tier>oldTier ? `${tierNames[tier]} печь · уровень ${purchased.target}` : `${stations[id].title} · уровень ${purchased.target}`)
+    notify(opening ? `Распаковываем «${menu[id].title}»` :
+      purchased.maxReward ? `${menu[id].title} · MAX · +${purchased.maxReward} монет` :
+      tier>oldTier ? `${tierNames[tier]} печь · уровень ${purchased.target}` : `${menu[id].title} · уровень ${purchased.target}`)
     if(tier>oldTier || opening) void audio.chime('tier')
     celebrateStage(oldStage)
   }
 
   for(const id of stationIds) {
     world.setStation(id,progress.levels[id]>0)
-    world.setTier(id,stationStats(progress.levels[id],progress).tier)
+    world.setTier(id,stationStats(progress.levels[id],progress,id).tier)
     const button = document.createElement('button')
     button.type = 'button'
     button.className = 'station-pin'
     button.dataset.station = String(id)
     button.dataset.flavor = String(id)
-    button.innerHTML = `<span class="pin-icon"></span><span class="pin-name">${stations[id].title}</span><span class="pin-cost"></span>`
+    button.innerHTML = `<span class="pin-icon"></span><span class="pin-name">${menu[id].title}</span><span class="pin-cost"></span>`
     if(id===0) button.id='first-crate'
     if(id===1) button.id='vanilla-crate'
     if(id===2) button.id='blueberry-crate'
@@ -333,7 +358,7 @@ export function start() {
   function update(refreshPanel = false) {
     get('coins').textContent = progress.coins<100000 ? format(progress.coins) : brief.format(progress.coins)
     balance.title = format(progress.coins)+' монет'
-    get('level-up').hidden=!r01Transition(progress).visible
+    get('level-up').hidden=mintBay || !r01Transition(progress).visible
     refreshHud()
     const ending = progress.orders%10===1 && progress.orders%100!==11 ? 'заказ' : [2,3,4].includes(progress.orders%10) && ![12,13,14].includes(progress.orders%100) ? 'заказа' : 'заказов'
     get('sales').textContent = `${format(progress.orders)} ${ending}`
@@ -346,7 +371,7 @@ export function start() {
       button.querySelector('.pin-icon')!.innerHTML = icon(glyph)
       const shownCost = offer.count===0 ? quote(progress,id,1).cost : offer.cost
       button.querySelector('.pin-cost')!.innerHTML = level===levelCap(progress)?'MAX':!level && !shownCost?'Бесплатно':coin+(shownCost<10000?format(shownCost):brief.format(shownCost))
-      button.setAttribute('aria-label',`${level===0?'Открыть':'Улучшить'} «${stations[id].title}» · ${buyLabel(id,offer)} монет`)
+      button.setAttribute('aria-label',`${level===0?'Открыть':'Улучшить'} «${menu[id].title}» · ${buyLabel(id,offer)} монет`)
       button.classList.toggle('locked',level===0)
       button.title = level===0 && progress.orders<offer.orders ? `${progress.orders} / ${offer.orders} заказов` : button.getAttribute('aria-label')!
     }
@@ -506,9 +531,9 @@ export function start() {
     const focusTarget = focused && body.contains(focused)
     get('close').hidden=panel==='opening'
     if(panel==='opening') {
-      get('panel-title').textContent='Сладкий причал'
+      get('panel-title').textContent=venue.name
       get('panel-description').textContent='Первая смена'
-      body.innerHTML='<img class="opening-thumbnail" src="/sweet-pier.webp" alt="Причал пончиковой"><button class="buy wide-buy" id="open-restaurant">OPEN</button><button class="setting-row" id="open-without-guide">Открыть без подсказок</button>'
+      body.innerHTML=`<img class="opening-thumbnail" src="${venue.thumbnail}" alt=""><button class="buy wide-buy" id="open-restaurant">OPEN</button>${mintBay?'':'<button class="setting-row" id="open-without-guide">Открыть без подсказок</button>'}`
     } else if (panel==='stations') {
       get('panel-title').textContent = 'Станции'
       get('panel-description').textContent = 'Оценка выручки до и после улучшения'
@@ -519,8 +544,8 @@ export function start() {
           const stats = level>0 ? statMarkup(level) : `<div class="locked-copy" id="gate-${id}">${unlockText(offer)}</div>`
           const label = offerLabel(id,offer)
           return `<article class="card station-card" data-flavor="${id}" data-recipe="${recipes[id].id}">
-            <span class="food-icon"><img src="/donut.svg" alt=""></span>
-            <div class="card-main"><strong>${stations[id].title}</strong><small>${level>0?`Уровень <b id="level-${id}">${level}</b> / ${levelCap(progress)} · ${tierNames[stationStats(level,progress).tier]}`:stations[id].subtitle}</small><small>${level>0?stations[id].subtitle:''}</small><div class="station-stats" id="station-comparison-${id}">${comparisonText(id,offer)}</div>${stats}<p id="forecast-${id}" class="forecast">${forecastText(id,offer)}</p><p id="station-flow-${id}" class="station-flow"></p></div>
+            <span class="food-icon"><img src="${foodIcon(id)}" alt=""></span>
+            <div class="card-main"><strong>${menu[id].title}</strong><small>${level>0?`Уровень <b id="level-${id}">${level}</b> / ${levelCap(progress)} · ${tierNames[stationStats(level,progress,id).tier]}`:menu[id].subtitle}</small><small>${level>0?menu[id].subtitle:''}</small><div class="station-stats" id="station-comparison-${id}">${comparisonText(id,offer)}</div>${stats}<p id="forecast-${id}" class="forecast">${forecastText(id,offer)}</p><p id="station-flow-${id}" class="station-flow"></p></div>
             <button id="buy-${id}" data-buy="${id}" class="buy" ${offer.affordable && !unpacking.has(id)?'':'disabled'}><span>${label}</span>${level===levelCap(progress)?icon('check'):`<span>${coin}<b class="offer-cost">${buyLabel(id,offer)}</b></span>`}</button></article>`
         }).join('')}</div>`
       syncDiagnostics()
@@ -555,13 +580,13 @@ export function start() {
       body.innerHTML=`<div class="campaign-venues">${Object.values(restaurants).map(venue=>`<figure><img src="${venue.thumbnail}" alt=""><figcaption>${venue.name}</figcaption></figure>`).join('')}</div>
         <ul class="campaign-checks">${offer.checks.map(check=>`<li>${check.met?'✓':'○'} ${check.label}</li>`).join('')}</ul>
         <p>Переход · ${offer.fee} монет. Награда · ${offer.reward} монет и ${offer.crystals} кристаллов.</p>
-        <p>Мятная бухта откроется после готовности следующей сборки.</p>`
+        <button id="confirm-transition" class="buy wide-buy" ${offer.ready?'':'disabled'}>Перейти в Мятную бухту</button>`
     } else if (panel==='offline') {
       get('panel-title').textContent = 'С возвращением'
       get('panel-description').textContent = 'Доход рассчитан по выручке перед уходом'
       body.innerHTML = offlineMarkup(progress,coin)
     } else if (panel==='finale') {
-      get('panel-title').textContent = 'Пончиковая завершена'
+      get('panel-title').textContent = mintBay?'Мятная бухта завершена':'Пончиковая завершена'
       get('panel-description').textContent = 'Все цели смены выполнены'
       body.innerHTML = finaleMarkup(progress)
     } else {
@@ -623,13 +648,32 @@ export function start() {
       if(progress.restaurantOpened) return
       progress.restaurantOpened=true
       get('status').textContent='Открыто'
-      progress.tutorialSkipped=button.id==='open-without-guide'
+      progress.tutorialSkipped=mintBay || button.id==='open-without-guide'
       service.showOwner()
       save()
       dialog.close()
       update()
       for(const id of stationIds) burst(id)
       void audio.chime('tier')
+      return
+    }
+    if(button.id==='confirm-transition' && !mintBay && r01Transition(progress).ready) {
+      if(!save() || !lastSaved) return
+      try {
+        if(!transitionR01(localStorage,sourceShiftKey,lastSaved)) return
+      } catch {
+        if(!readCampaign(load(campaignKey(sourceShiftKey)))?.unlocked.includes('R02')) {
+          notify('Не удалось сохранить переход. Попробуйте снова.')
+          return
+        }
+      }
+      transitioning=true
+      paused=true
+      button.disabled=true
+      for(const id of stationIds) burst(id)
+      void audio.chime('finish')
+      document.getElementById('game')!.classList.add('venue-leaving')
+      window.setTimeout(()=>location.reload(),560)
       return
     }
     if(button.id==='skip-guide') {
@@ -745,7 +789,7 @@ export function start() {
             unpacking.delete(id)
             service.open(id,true)
             update()
-            notify(`Открыта станция «${stations[id].title}»`)
+            notify(`Открыта станция «${menu[id].title}»`)
           }
         }
         service.tick(dt)
