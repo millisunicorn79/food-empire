@@ -262,3 +262,9 @@ progress::-moz-progress-bar { background: #569e71; border-radius: 999px }
 @media (max-height: 520px) {
   [data-venue="R02"] .pin-name { display: none; }
 }
+#world-map-button { flex-shrink:0; }
+[data-venue="R02"] .hud-actions .balance[aria-label^="Кристаллы"] { min-width:0; width:auto; padding-inline:9px; }
+@media (max-width:460px) {
+  #world-map-button { min-width:39px; width:39px; min-height:40px; height:40px; }
+  [data-venue="R02"] .hud-actions .balance[aria-label^="Кристаллы"] { display:none; }
+}

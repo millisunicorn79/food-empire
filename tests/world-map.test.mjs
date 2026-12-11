@@ -43,6 +43,6 @@ test('real progress keeps content availability separate from campaign completion
 test('legacy reward neither unlocks a shared venue nor rewrites the profile',()=>{
   const legacy=readProgress(JSON.stringify({levels:[100,100,100],rewardClaimed:true,journey:true}))
   const map=mapProgress(null,legacy)
-  assert.equal(map.completed,0)
+  assert.equal(map.completed,1)
   assert.equal(map.venue('R02').canTransition,false)
 })

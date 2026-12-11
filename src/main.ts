@@ -1,3 +1,4 @@
+import { mapProgress } from './world-map-model.ts'
 import { bay } from './bay.ts'
 import { bayShiftKey, campaignKey, readCampaign, recordBayCompletion, recoverTransition, restaurants, r01Transition, transitionR01 } from './campaign.ts'
 import { enableProfile, profileFrame, profiling } from './performance.ts'
@@ -102,8 +103,10 @@ export function start() {
 
   let quantity:Quantity = 1
   let paused = false
+  let mapOpen = false
+  let mapLoading = false
   let time = 0
-  let panel: 'stations'|'team'|'settings'|'progress'|'offline'|'finale'|'opening'|'transition'|'campaign' = 'stations'
+  let panel: 'stations'|'team'|'settings'|'progress'|'offline'|'finale'|'opening'|'transition' = 'stations'
   let stageWidth = stage.clientWidth, stageHeight = stage.clientHeight
   const body = get('panel-body')
   const pins:HTMLButtonElement[] = []
@@ -577,18 +580,7 @@ export function start() {
     } else if (panel==='progress') {
       get('panel-title').textContent = 'Развитие'
       get('panel-description').textContent = 'Станции и улучшения определяют прогресс заведения'
-      body.innerHTML = perkMarkup(progress,coin)+ (mintBay?'<button id="open-campaign" class="setting-row">Рестораны первого мира</button>':'')
-    } else if(panel==='campaign') {
-      const current=readCampaign(load(campaignKey(sourceShiftKey)))
-      const completed=current?.completed.length ?? 0
-      get('panel-title').textContent='Первый мир'
-      get('panel-description').textContent=`Завершено ресторанов · ${completed} / 7`
-      body.innerHTML=`<progress max="7" value="${completed}" aria-label="Прогресс первого мира"></progress>
-        <ul class="campaign-checks">
-          <li>✓ Сладкий причал · завершён</li>
-          <li>${progress.rewardClaimed?'✓':'●'} Мятная бухта · ${progress.rewardClaimed?'завершена':'текущая'}</li>
-          <li>○ Ягодный маяк · запланирован</li>
-        </ul>`
+      body.innerHTML = perkMarkup(progress,coin)+'<button id="open-campaign" class="setting-row">Карта мира</button>'
     } else if (panel==='transition') {
       const offer=r01Transition(progress)
       get('panel-title').textContent='LEVEL UP'
@@ -692,7 +684,7 @@ export function start() {
       window.setTimeout(()=>location.reload(),560)
       return
     }
-    if(button.id==='open-campaign') showPanel('campaign')
+    if(button.id==='open-campaign') void showWorldMap()
     if(button.id==='skip-guide') {
       progress.tutorialSkipped=true
       save()
@@ -769,10 +761,34 @@ export function start() {
   let previous = performance.now()
   let lastHudAt = -1
   let lastSaveAt = progress.active
+  async function showWorldMap() {
+    if(mapLoading || mapOpen || transitioning || !slotIsCurrent()) return
+    mapLoading=true
+    try {
+      const {openWorldMap}=await import('./world-map.ts')
+      const wasPanelOpen=dialog.open
+      if(wasPanelOpen && panel!=='progress') return
+      if(wasPanelOpen) dialog.close()
+      mapOpen=true
+      save()
+      openWorldMap(mapProgress(readCampaign(load(campaignKey(sourceShiftKey))),progress),transition=>{
+        previous=performance.now()
+        mapOpen=false
+        save()
+        if(transition) showPanel('transition')
+        else get('world-map-button').focus({preventScroll:true})
+      })
+    } catch (error) {
+      mapOpen=false
+      console.error(error)
+      notify('Не удалось открыть карту. Попробуйте снова.')
+    } finally { mapLoading=false }
+  }
+  get('world-map-button').addEventListener('click',()=>void showWorldMap())
   document.addEventListener('visibilitychange',()=>{
     previous = performance.now()
     if(!slotIsCurrent()) return
-    if(document.hidden) save()
+    if(document.hidden || mapOpen) save()
     else {
       grantOffline(progress,Date.now())
       save(false)
@@ -780,7 +796,7 @@ export function start() {
       if(progress.offlineNotice) showPanel('offline')
     }
   })
-  window.addEventListener('pagehide',()=>save(!document.hidden))
+  window.addEventListener('pagehide',()=>save(mapOpen || !document.hidden))
   if(profiling) enableProfile(()=>({orders:progress.orders,active:progress.active,
     phases:stationIds.map(id=>(service.productionAt(id) ?? service.status(id)).phase),
     guests:service.guestTraffic(),cameraRight:world.camera.right,operatorSales:service.operatorSales(),positions:service.servicePositions()}))
@@ -790,6 +806,10 @@ export function start() {
     if(document.documentElement.dataset.boot==='error') return
     let elapsed = Math.max(0,Math.min(1,(now-previous)/1000))
     previous = now
+    if(mapOpen) {
+      requestAnimationFrame(frame)
+      return
+    }
     if(!stale && !paused && !document.hidden && progress.restaurantOpened) {
       while(elapsed>0) {
         const dt = Math.min(elapsed,.084)

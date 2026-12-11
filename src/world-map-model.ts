@@ -38,8 +38,8 @@ type History = Pick<Campaign,'current'|'completed'|'unlocked'|'crystals'>
 
 export function mapProgress(profile:History|null, shift:Progress, graph=campaignGraph) {
   const current=profile?.current ?? 'R01'
-  const completed=new Set<string>(profile?.completed.map(result=>result.restaurant).filter(id=>graph.venues.has(id)))
-  if(shift.rewardClaimed && shift.production && graph.venues.has(current)) completed.add(current)
+  const completed=new Set<string>(profile?.completed.flatMap(result=>result?.restaurant?[result.restaurant]:[]).filter(id=>graph.venues.has(id)))
+  if(shift.rewardClaimed && graph.venues.has(current)) completed.add(current)
   const unlocked=new Set<string>(profile?.unlocked ?? ['R01'])
   const worlds=Array.from(graph.worlds,([id,venues])=>({
     id,venues,total:venues.length,done:venues.filter(venue=>completed.has(venue.id)).length,
@@ -47,7 +47,7 @@ export function mapProgress(profile:History|null, shift:Progress, graph=campaign
   }))
   const ready=r01Transition(shift).ready
   return {
-    current,world:graph.venues.get(current)?.world ?? 1,crystals:profile?.crystals ?? 0,
+    current,legacy:!shift.production,world:graph.venues.get(current)?.world ?? 1,crystals:profile?.crystals ?? 0,
     worlds,completed:completed.size,total:graph.venues.size,
     worldsDone:worlds.filter(world=>world.done===world.total).length,
     playableDone:[...playable.keys()].filter(id=>completed.has(id)).length,playableTotal:playable.size,
