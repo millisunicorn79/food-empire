@@ -663,11 +663,17 @@ test('Mint Bay preserves independent levels and settles mixed orders with one or
       assert.deepEqual(state.levels,[12,9,12])
       const stateBefore=state.coins
       const service=createService(new Scene(),testNode(),state,{project(){},completed(){}},0)
-      let parallel=false
+      let parallel=false, clearance=Infinity
       const target=chefs ? 300:28
       for(let i=0;i<40000 && state.orders<target;i++) {
         state.active+=.065
         service.tick(.065)
+        if(chefs) {
+          const guests=service.guestTraffic()
+          for(let a=0;a<guests.length;a++) for(let b=a+1;b<guests.length;b++) {
+            clearance=Math.min(clearance,Math.hypot(guests[a].x-guests[b].x,guests[a].z-guests[b].z))
+          }
+        }
         parallel ||= service.productionAt(1).phase==='cook' && (service.productionAt(0).phase==='cook' || service.productionAt(2).phase==='cook')
       }
       const positions=service.servicePositions()
@@ -676,8 +682,9 @@ test('Mint Bay preserves independent levels and settles mixed orders with one or
       assert.ok(positions.every(p=>!p.recoveries),JSON.stringify(positions))
       if(chefs) {
         assert.ok(parallel)
+        assert.ok(clearance>=.52,String(clearance))
         assert.ok(positions.some(p=>p.splitSales>0))
-        console.log('Mint Bay load:',state.orders,'orders,',positions.reduce((sum,p)=>sum+p.mixedSales,0),'mixed orders')
+        console.log('Mint Bay load:',state.orders,'orders,',positions.reduce((sum,p)=>sum+p.mixedSales,0),'mixed orders; minimum guest clearance',clearance.toFixed(3))
       }
       assert.equal(state.coins,stateBefore+state.lifetime)
     }

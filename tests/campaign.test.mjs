@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readProgress} from '../src/economy.ts'
-import {campaignKey, readCampaign, recoverTransition, r01Transition, transitionKey, transitionR01} from '../src/campaign.ts'
+import {campaignKey, readCampaign, recordBayCompletion, recoverTransition, r01Transition, transitionKey, transitionR01} from '../src/campaign.ts'
 import {restaurantCatalog} from '../src/restaurant-catalog.ts'
 
 const key='shift'
@@ -44,4 +44,17 @@ test('completed spec12 save transitions once and interruption replays exact bala
   assert.equal(transitionR01(disk,key,disk.getItem(key)),false)
   recoverTransition(disk,key)
   assert.equal(readCampaign(disk.getItem(campaignKey(key))).rewards.length,1)
+})
+
+test('Mint Bay completion is durable and never unlocks an unbuilt restaurant',()=>{
+  const disk=storage(finished())
+  assert.ok(transitionR01(disk,key,disk.getItem(key)))
+  const shift=readProgress(null,null,null,true,'R02')
+  assert.equal(recordBayCompletion(disk,key,shift),false)
+  Object.assign(shift,{rewardClaimed:true,orders:125,lifetime:9000})
+  assert.equal(recordBayCompletion(disk,key,shift),true)
+  assert.equal(recordBayCompletion(disk,key,shift),false)
+  const campaign=readCampaign(disk.getItem(campaignKey(key)))
+  assert.deepEqual(campaign.unlocked,['R01','R02'])
+  assert.deepEqual(campaign.completed.map(record=>record.restaurant),['R01','R02'])
 })
