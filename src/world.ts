@@ -4,7 +4,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { StartupError } from './startup-error.ts'
 import { bakedDonut, batchRigid, box, cylinder, donut, group, mesh, oval, sign } from './models.ts'
 import { stations, stationIds, type Station } from './economy.ts'
-import { COUNTER_Z, DECK_Y, LANE_X, OVEN_Z } from './routes.ts'
+import { COUNTER_Z, DECK_Y, EXTRA_COUNTER_X, LANE_X, OVEN_Z } from './routes.ts'
 import { createPier } from './pier.ts'
 import { productionStep, type WorkPhase } from './production.ts'
 
@@ -92,6 +92,19 @@ export function createWorld(host: HTMLElement) {
 
   const animatePier = createPier(scene)
 
+  let extraCounter:T.Group|undefined
+  function openExtraCounter() {
+    if(extraCounter) return
+    extraCounter=group(scene,EXTRA_COUNTER_X,DECK_Y,COUNTER_Z)
+    curved(extraCounter,0x966049,0,.43,0,.55,.85,1.04)
+    curved(extraCounter,0xffd7a0,0,.869,.014,.66,.13,1.22)
+    box(extraCounter,0xf18aab,0,.45,.526,.49,.66,.041)
+    box(extraCounter,0xf6d8a4,-.14,.005,1.13,.50,.006,.073)
+    batchRigid(extraCounter,true)
+    sign(extraCounter,'ВЫДАЧА',0,.47,.552,.46,.17)
+    dirty=true
+  }
+
   const equipment = stationIds.map(i => {
     const x = LANE_X[i]
     const color = stations[i].color
@@ -166,6 +179,7 @@ export function createWorld(host: HTMLElement) {
       }
       return station
     },
+    openExtraCounter,
     scene,camera,canvas:renderer.domElement,
     assertReady() {
       renderer.debug.onShaderError = null

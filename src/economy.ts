@@ -26,16 +26,16 @@ export const ownerUpgrades = {
   pace: { title: 'Скорость владельца', effect: '+20% к скорости ходьбы', costs: [12, 72, 280] },
   bake: { title: 'Мастерство выпечки', effect: '+22% к скорости выпечки', costs: [18, 85, 320] },
   carry: { title: 'Большой поднос', effect: 'Позволяет взять заказ ещё на одну порцию', costs: [25, 115] },
-  value: { title: 'Фирменная глазурь', effect: '+15% к цене порции', costs: [30, 125, 480] },
+  value: { title: 'Фирменная глазурь', effect: '+15% к цене «Классики» за уровень', costs: [30, 125, 480] },
   serve: { title: 'Быстрая выдача', effect: '+20% к скорости обслуживания', costs: [22, 105, 400] },
-  output: { title: 'Подготовка партии', effect: 'На 40% меньше времени на каждую дополнительную порцию', costs: [40, 160, 600] },
+  output: { title: 'Подготовка партии', effect: 'Сокращает время выпечки дополнительных порций владельцем', costs: [40, 160, 600] },
 } as const
 export type OwnerUpgrade = keyof typeof ownerUpgrades
 export type Progress = {
   production?: 'shared-v1'; journey: boolean; restaurantOpened: boolean; tutorialSkipped: boolean; owner: Record<OwnerUpgrade,number>; rewardClaimed: boolean
   coins: number; sold: number; orders: number; levels: [number, number, number]
   global: number; active: number; lifetime: number; tips: number; offline: number
-  income: IncomeEvent[]; lastSeen: number; nextTicket: number; paid: [number, number, number]
+  income: IncomeEvent[]; lastSeen: number; nextTicket: number; paid: [number, number, number]; extraPaid: number
   offlineNotice: OfflineNotice | null; finaleSeen: boolean; sound: boolean
 } & Record<TeamUpgrade, number>
 
@@ -129,7 +129,7 @@ export function readProgress(current:string|null, previous:string|null=null, leg
     walking:integer(saved?.walking,0,4),prep:integer(saved?.prep,0,4),
     global:integer(saved?.global,0,MAX_GLOBAL),
     active,lifetime:integer(saved?.lifetime),tips:integer(saved?.tips),offline:integer(saved?.offline),income,
-    lastSeen:integer(saved?.lastSeen),nextTicket:Math.max(1,integer(saved?.nextTicket),...paid.map(id=>id+1)),
+    lastSeen:integer(saved?.lastSeen),nextTicket:Math.max(1,integer(saved?.nextTicket),...paid.map(id=>id+1),integer(saved?.extraPaid)+1),extraPaid:integer(saved?.extraPaid),
     paid:[paid[0]??0,paid[1]??0,paid[2]??0],
     offlineNotice:notice && integer(notice.coins)>0 ? { coins:integer(notice.coins),seconds:integer(notice.seconds) } : null,
     finaleSeen:saved?.finaleSeen===true, sound:saved?.sound!==false,
@@ -179,7 +179,10 @@ export function buyOwner(state:Progress,key:OwnerUpgrade) {
   return true
 }
 
-export const queueCapacity = (state:Progress) => state.journey ? Math.min(5,1+Number(state.global>0)+Math.floor((state.global+6)/10)+state.traffic) : 5
+export const extraServiceOpen = (state:Progress) => Boolean(state.production && state.levels[0] && state.global>0)
+export const ownerTrayCapacity = (state:Progress) => state.production ? 1+state.owner.carry : 3
+
+export const queueCapacity = (state:Progress) => state.journey ? Math.min(5,1+Number(!state.production && state.global>0)+Math.floor((state.global+6)/10)+state.traffic) : 5
 export const stationCapacity = (state:Progress,id:Station) =>
   state.journey ? Math.min(5,queueCapacity(state)+Number(state.levels[id]>=25)) : 5
 export const registerDuration = (state:Progress,id:Station|undefined,cashiers:number) =>
@@ -200,7 +203,7 @@ export function globalOffer(state:Progress) {
   if(!original) return null
   const first=state.journey && state.global===0
   const upgrade=state.production ? {...original, ...[
-    {title:'Больше гостей',detail:'+1 место в каждой очереди',cost:10,stations:1},
+    {title:'Больше гостей',detail:'Открывает вторую независимую стойку выдачи',cost:10,stations:1},
     {title:'Горячие печи',detail:'Готовка на 22% быстрее',cost:28,stations:2},
     {title:'Лёгкие шаги',detail:'Движение на 16% быстрее',cost:46,stations:2},
     {title:'Сарафанное радио',detail:'Гости приходят чаще',cost:72,stations:3},
@@ -238,7 +241,7 @@ export function portionOdds(state:Progress, level:number,id?:Station) {
   const bonus = buffs(state.global).portions
   const two = Math.min(.97,(level>=4?.34:0)+level*.001*Number(level>=4)+bonus)
   const three = Math.min(.82,Math.max(0,two-.065),(level>=(state.production?16:40)?.26:0)+level*.0022*Number(level>=40)+bonus*.64)
-  const carry=id===0 ? state.owner.carry : 0
+  const carry=!state.production && id===0 ? state.owner.carry : 0
   return { two:Math.min(.97,two+carry*.21), three:Math.min(.82,three+Math.max(0,carry-1)*.24+(level>=40?carry*.055:0)) }
 }
 export function portionsFor(state:Progress, level:number, random:number,id?:Station) {
@@ -295,18 +298,19 @@ export function buyGlobal(state:Progress) {
   return upgrade
 }
 
-export type Ticket = { id:number; guestId?:number; station:Station; worker:number; portions:number; price:number; time:number; instant:boolean; perfect:boolean; settled:boolean }
+export type Ticket = { id:number; guestId?:number; station:Station; worker:number; portions:number; price:number; time:number; instant:boolean; perfect:boolean; settled:boolean; extraService?:boolean }
 export const TIP_WINDOW = 6.4
-export function assignOrder(state:Progress,station:Station,worker:number,portions:number,time:number,random:()=>number,guestId?:number):Ticket|null {
+export function assignOrder(state:Progress,station:Station,worker:number,portions:number,time:number,random:()=>number,guestId?:number,extraService=false):Ticket|null {
   if(!state.levels[station] || !Number.isInteger(portions) || portions<1 || portions>3) return null
   const perks = buffs(state.global)
-  return {id:state.nextTicket++,guestId,station,worker,portions,price:unitPrice(state,state.levels[station],station),time,
+  return {id:state.nextTicket++,guestId,station,worker,extraService,portions,price:unitPrice(state,state.levels[station],station),time,
     instant:random()<perks.instant,perfect:random()<perks.perfect,settled:false}
 }
 export function completeOrder(state:Progress,ticket:Ticket,worker:number,time:number) {
-  if(ticket.settled || ticket.worker!==worker || ticket.id<=state.paid[ticket.station] || time<ticket.time) return null
+  if(ticket.settled || ticket.worker!==worker || ticket.id<=(ticket.extraService ? state.extraPaid : state.paid[ticket.station]) || time<ticket.time) return null
   ticket.settled=true
-  state.paid[ticket.station]=ticket.id
+  if(ticket.extraService) state.extraPaid=ticket.id
+  else state.paid[ticket.station]=ticket.id
   const value = ticket.portions*ticket.price*(ticket.perfect?2:1)
   const tip = time-ticket.time<=TIP_WINDOW ? Math.max(1,Math.floor(value*buffs(state.global).tip)) : 0
   const amount = value+tip

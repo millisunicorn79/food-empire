@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Scene } from 'three'
-import { assignOrder, buyGlobal, buyOwner, buyStation, buyTeam, claimRestaurantReward, completionGoals, guestInterval, preparationTime, portionOdds, registerDuration, unitPrice, globalOffer, ownerOffer, stationCapacity, teamOffer, walkSpeed, completeOrder, quantities, quote, readProgress, stationIds, upgradeCost } from '../src/economy.ts'
+import { assignOrder, buyGlobal, buyOwner, buyStation, buyTeam, claimRestaurantReward, completionGoals, extraServiceOpen, guestInterval, ownerTrayCapacity, preparationTime, portionOdds, registerDuration, unitPrice, globalOffer, ownerOffer, stationCapacity, teamOffer, walkSpeed, completeOrder, quantities, quote, readProgress, stationIds, upgradeCost } from '../src/economy.ts'
 import { StationReservations } from '../src/production.ts'
 import { createService } from '../src/service.ts'
 import { advance, staffRoute } from '../src/routes.ts'
@@ -401,25 +401,29 @@ test('shared dispatcher serves all positions under load without duplicating port
     const state=readProgress(null,null,null,true)
     Object.assign(state,{restaurantOpened:true,levels:[25,25,25],chefs:2,cashiers:2,global:4,traffic:4})
     const service=createService(new Scene(),testNode(),state,{project(){},completed(){}},0)
-    let parallel=0, splitMachines=false
+    let parallel=0, splitMachines=false, independentWork=false
     for(let i=0;i<20000;i++) {
       const dt=[.041,.083,.061][i%3]
       state.active+=dt
       service.tick(dt)
+      const active=service.servicePositions().filter(status=>status.phase==='cook')
+      independentWork ||= active.length>1 && new Set(active.map(order=>order.ticket)).size>1
       const ovens=stationIds.filter(id=>service.productionAt(id).phase==='cook').length
-      const orders=stationIds.filter(id=>service.status(id).phase==='cook').length
+      const orders=service.servicePositions().filter(status=>status.phase==='cook').length
       parallel=Math.max(parallel,ovens)
       if(ovens>orders) splitMachines=true
       if(stationIds.every(id=>service.status(id).served>=100)) break
     }
+    const stats=service.servicePositions()
     const statuses=stationIds.map(id=>service.status(id))
     assert.ok(statuses.every(status=>status.served>=100 && !status.recoveries),JSON.stringify(statuses))
     assert.equal(parallel,3)
-    assert.ok(splitMachines)
+    assert.ok(splitMachines && independentWork)
     assert.ok(statuses.some(status=>status.splitSales>0))
     assert.equal(state.coins,state.lifetime+5)
-    assert.equal(state.orders,statuses.reduce((sum,status)=>sum+status.served,0))
-    console.log('Shared dispatcher load:',statuses.map(s=>s.served).join('/'), 'sales; split-machine batches',statuses.map(s=>s.splitSales).join('/'))
+    assert.equal(state.orders,stats.reduce((sum,status)=>sum+status.paid,0))
+    assert.ok(stats[3].paid>0 && !stats[3].recoveries)
+    console.log('Shared dispatcher load:',stats.map(s=>s.paid).join('/'), 'sales; split orders',stats.map(s=>s.splitSales).join('/'))
   } finally {
     if(old===undefined) delete globalThis.document
     else globalThis.document=old
@@ -432,7 +436,8 @@ test('the four first-group perks change the actual demand and speed calculations
   Object.assign(state,{levels:[4,0,0],coins:300})
   const slots=stationCapacity(state,0)
   assert.ok(buyGlobal(state))
-  assert.equal(stationCapacity(state,0),slots+1)
+  assert.equal(stationCapacity(state,0),slots)
+  assert.ok(extraServiceOpen(state))
   assert.equal(buyGlobal(state),null)
   state.levels[1]=4
   const cook=preparationTime(state,4,0,1)
@@ -536,7 +541,7 @@ test('guests enter and disappear beyond the current camera boundary without yiel
   }
 })
 
-test('customer capacity adds a distinct waiting position, then reuses the service position',()=>{
+test('a purchased position has its own order and payment while sharing the first oven',()=>{
   const priorDocument=globalThis.document
   globalThis.document={createElement:testNode}
   try {
@@ -553,10 +558,16 @@ test('customer capacity adds a distinct waiting position, then reuses the servic
     advanceUntil(()=>service.guestTraffic().some(g=>g.phase==='queue'))
     assert.equal(service.status(0).queue,1)
     assert.ok(buyGlobal(state))
-    advanceUntil(()=>service.status(0).queue===2)
+    advanceUntil(()=>service.servicePositions().filter(position=>position.ticket).length===2)
+    const [main,extra]=service.servicePositions()
+    assert.equal(extra.position,3)
+    assert.notEqual(main.ticket,extra.ticket)
+    assert.equal(service.status(0).queue,1)
+    advanceUntil(()=>service.servicePositions().some(position=>position.position===3 && position.machine===0))
     assert.equal(new Set(service.guestTraffic().map(g=>g.id)).size,service.guestTraffic().length)
-    advanceUntil(()=>state.orders>=2)
-    assert.equal(service.status(0).recoveries,0)
+    advanceUntil(()=>service.servicePositions().every(position=>position.paid>0))
+    assert.ok(state.paid[0]>0 && state.extraPaid>0)
+    assert.ok(service.servicePositions().every(position=>!position.recoveries))
     assert.ok(service.operatorSales()[0]>=2)
   } finally {
     if(priorDocument===undefined) delete globalThis.document
@@ -579,7 +590,8 @@ test('owner purchases change their respective service calculations',()=>{
   assert.ok(buyOwner(state,'serve'))
   assert.ok(registerDuration(state,0,0)<service)
   assert.ok(buyOwner(state,'carry'))
-  assert.ok(portionOdds(state,16,0).two>odds)
+  assert.equal(ownerTrayCapacity(state),2)
+  assert.equal(portionOdds(state,16,0).two,odds)
   assert.equal(portionOdds(state,16,1).two,odds)
   assert.ok(buyOwner(state,'value'))
   assert.ok(unitPrice(state,16,0)>unit)
@@ -587,4 +599,53 @@ test('owner purchases change their respective service calculations',()=>{
   assert.ok(buyOwner(state,'output'))
   assert.ok(preparationTime(state,16,0,3,0)<batch)
   assert.equal(walkSpeed(state,1),walk)
+})
+
+test('owner carries the exact batch, fetches the rest before payment, then carries two after purchase',()=>{
+  const priorDocument=globalThis.document, priorRandom=Math.random
+  globalThis.document={createElement:testNode}
+  Math.random=()=>.3
+  try {
+    const state=readProgress(null,null,null,true)
+    Object.assign(state,{restaurantOpened:true,levels:[16,0,0],coins:30,orders:4,sold:4})
+    const kitchen=createService(new Scene(),testNode(),state,{project(){},completed(){}},0)
+    function fulfill() {
+      const expected=state.orders+1
+      let peak=0, fetched=false
+      for(let i=0;i<1300 && state.orders<expected;i++) {
+        state.active+=.05
+        kitchen.tick(.05)
+        const [position]=kitchen.servicePositions()
+        fetched ||= position.phase==='pickup'
+        peak=Math.max(peak,position.ownerLoad)
+      }
+      assert.equal(state.orders,expected)
+      return [peak,fetched]
+    }
+    assert.deepEqual(fulfill(),[1,true])
+    assert.equal(state.sold,6)
+    assert.ok(buyOwner(state,'carry'))
+    assert.deepEqual(fulfill(),[2,false])
+    assert.equal(state.sold,8)
+    assert.equal(state.coins,5+state.lifetime)
+  } finally {
+    if(priorDocument===undefined) delete globalThis.document
+    else globalThis.document=priorDocument
+    Math.random=priorRandom
+  }
+})
+
+test('out-of-order sales at separate positions of the same group settle once across reload',()=>{
+  let state=readProgress(null,null,null,true)
+  Object.assign(state,{levels:[4,0,0],global:1})
+  const primary=assignOrder(state,0,0,2,0,()=>.9,1)
+  const extra=assignOrder(state,0,3,1,1,()=>.9,2,true)
+  assert.ok(completeOrder(state,extra,3,2))
+  state=readProgress(JSON.stringify(state))
+  assert.ok(completeOrder(state,primary,0,3))
+  assert.equal(completeOrder(state,{...extra,settled:false},3,4),null)
+  assert.equal(state.orders,2)
+  assert.equal(state.sold,3)
+  assert.ok(state.nextTicket>state.extraPaid)
+  assert.ok(extraServiceOpen(state))
 })

@@ -6,17 +6,18 @@ export const recipes = [
   { id:'r01-blueberry', station:2, steps:['Замес','Жарка','Глазирование'] },
 ] as const
 
-export type WorkPhase = 'waiting'|'taking'|'to-oven'|'cook'|'carry'|'handoff'
+export type WorkPhase = 'waiting'|'taking'|'to-oven'|'cook'|'pickup'|'carry'|'handoff'
 export type Resource = 'front'|'register'|'aisle'|'oven'|'tray'
 const resources:Record<Exclude<WorkPhase,'waiting'>, readonly Resource[]> = {
   taking:['front','register'],
   'to-oven':['front','aisle','oven'],
   cook:['front','oven','tray'],
+  pickup:['front','aisle','oven'],
   carry:['front','tray','aisle','register'],
   handoff:['front','tray','register'],
 }
 const transitions:Record<Exclude<WorkPhase,'waiting'|'handoff'>,Exclude<WorkPhase,'waiting'>> = {
-  taking:'to-oven','to-oven':'cook',cook:'carry',carry:'handoff',
+  taking:'to-oven','to-oven':'cook',cook:'carry',pickup:'carry',carry:'handoff',
 }
 const leaseSeconds = 12
 
@@ -26,29 +27,41 @@ export class StationReservations<Guest> {
   private work: { ticket:Ticket; guest:Guest; phase:Exclude<WorkPhase,'waiting'>; until:number; prepared:number; reserved:number; delivered:number; batches:[number,number]; transfers:[number,number] } | null = null
   private exiting:Guest|null = null
 
-  constructor(station:Station) { this.station=station }
+  constructor(station:Station, extraService=false) {
+    this.station=station
+    this.extraService=extraService
+  }
 
   readonly station:Station
+  private readonly extraService:boolean
 
   get active() { return this.work }
   get occupied() { return this.work ? resources[this.work.phase] : [] }
   get crossing() { return this.exiting!==null }
 
   begin(ticket:Ticket,guest:Guest,now:number) {
-    if(this.work || this.crossing || ticket.station!==this.station || ticket.settled) return false
+    if(this.work || this.crossing || ticket.station!==this.station || Boolean(ticket.extraService)!==this.extraService || ticket.settled) return false
     this.work = {ticket,guest,phase:'taking',until:now+leaseSeconds,prepared:0,reserved:0,delivered:0,batches:[ticket.portions,0],transfers:[0,0]}
     return true
   }
 
   advance(ticket:Ticket,phase:Exclude<WorkPhase,'waiting'>,now:number, primary=ticket.portions) {
     const work = this.work
-    if(!work || work.ticket!==ticket || now>=work.until || work.phase==='handoff' || transitions[work.phase]!==phase) return false
-    if(phase==='carry') {
+    if(!work || work.ticket!==ticket || now>=work.until || phase==='pickup' || work.phase==='handoff' || transitions[work.phase]!==phase) return false
+    if(phase==='carry' && work.phase==='cook') {
       work.prepared=ticket.portions
       work.reserved=ticket.portions
       work.batches=[primary,ticket.portions-primary]
     }
     work.phase=phase
+    work.until=now+leaseSeconds
+    return true
+  }
+
+  pickupRemaining(ticket:Ticket,now:number) {
+    const work=this.work
+    if(!work || work.ticket!==ticket || work.phase!=='handoff' || now>=work.until || work.reserved<=0) return false
+    work.phase='pickup'
     work.until=now+leaseSeconds
     return true
   }

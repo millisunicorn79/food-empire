@@ -335,3 +335,42 @@ test('a group upgrade from the second oven keeps the group card open',async({pag
   await expect(page.locator('html')).toHaveAttribute('data-boot','ready')
   expect((await data(page)).levels).toEqual([5,5,0])
 })
+
+test('expanded counter and owner tray work independently and reload with their purchases',async({page})=>{
+  await seed(page,key3,{
+    ...base(200,[16,0,0]),production:'shared-v1',journey:true,restaurantOpened:true,tutorialSkipped:true,
+    orders:4,sold:4,
+  })
+  await page.addInitScript(()=>{
+    Math.random=()=>.3
+    const observed = new Set<number>()
+    new MutationObserver(records=>{
+      for(const {target} of records) {
+        const node=target as HTMLElement
+        if(node.dataset.ownerLoad) observed.add(Number(node.dataset.ownerLoad))
+      }
+      document.documentElement.dataset.ownerLoads=Array.from(observed).join(',')
+    }).observe(document,{subtree:true,attributes:true,attributeFilter:['data-owner-load']})
+  })
+  await page.goto('/')
+  await page.locator('#progress-tab').click()
+  await page.locator('#buy-perk').click()
+  await page.locator('#close').click()
+  await expect(page.locator('.meter[data-station="3"]')).toBeAttached()
+  await expect.poll(async()=>page.locator('.order[data-ticket]:visible').evaluateAll(nodes=>
+    new Set(nodes.map(node=>(node as HTMLElement).dataset.ticket).filter(Boolean)).size),{timeout:75000}).toBeGreaterThanOrEqual(2)
+  await expect(page.locator('html')).toHaveAttribute('data-owner-loads',/\b1\b/,{timeout:75000})
+  await page.locator('#team-tab').click()
+  await page.locator('#owner-carry').click()
+  await expect(page.locator('#owner-carry').locator('..')).toContainText('Поднос: 2 из 3')
+  await page.locator('#close').click()
+  await expect(page.locator('html')).toHaveAttribute('data-owner-loads',/\b2\b/,{timeout:75000})
+  await expect.poll(async()=> (await data(page)).extraPaid,{timeout:75000}).toBeGreaterThan(0)
+  const before=await data(page)
+  await page.reload()
+  await expect(page.locator('.meter[data-station="3"]')).toBeAttached()
+  const restored=await data(page)
+  expect(restored).toMatchObject({global:1,owner:{carry:1},levels:[16,0,0]})
+  expect(restored.extraPaid).toBeGreaterThanOrEqual(before.extraPaid)
+  expect(restored.coins-before.coins).toBe(restored.lifetime-before.lifetime)
+})

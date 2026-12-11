@@ -1,6 +1,6 @@
 import { enableProfile, profileFrame, profiling } from './performance.ts'
 import * as T from 'three'
-import { buyGlobal, buyOwner, buyStation, buyTeam, checkpoint, claimRestaurantReward, globalOffer, grantOffline, incomePerMinute, LEGACY_KEY, levelCap, GROUP_MILESTONES, MILESTONES, nextRestaurant, ownerOffer, ownerUpgrades, portionOdds, PREVIOUS_KEY, preparationTime, quantities, quote, readProgress, restaurantProgress, restaurantTier, SAVE_KEY as ORIGINAL_SAVE_KEY, staffForStation, stationIds, stations, stationStats, team, teamOffer, unitPrice, type OwnerUpgrade, type Quantity, type Station, type TeamUpgrade } from './economy.ts'
+import { buyGlobal, buyOwner, buyStation, buyTeam, checkpoint, claimRestaurantReward, extraServiceOpen, globalOffer, grantOffline, incomePerMinute, LEGACY_KEY, levelCap, GROUP_MILESTONES, MILESTONES, nextRestaurant, ownerOffer, ownerTrayCapacity, ownerUpgrades, portionOdds, PREVIOUS_KEY, preparationTime, quantities, quote, readProgress, restaurantProgress, restaurantTier, SAVE_KEY as ORIGINAL_SAVE_KEY, staffForStation, stationIds, stations, stationStats, team, teamOffer, unitPrice, type OwnerUpgrade, type Quantity, type Station, type TeamUpgrade } from './economy.ts'
 import { stationProjection } from './throughput.ts'
 import { createAudio } from './audio.ts'
 import { finaleMarkup, goal, money, offlineMarkup, perkMarkup, tierNames, tutorialTarget } from './progression.ts'
@@ -71,6 +71,7 @@ function notify(text:string) {
 
 export function start() {
   const world = createWorld(stage)
+  if(extraServiceOpen(progress)) world.openExtraCounter()
 
   let quantity:Quantity = 1
   let paused = false
@@ -447,6 +448,7 @@ export function start() {
   }
 
   const states:Record<WorkPhase,string> = {
+    pickup:'Забирает следующую порцию',
     waiting:'Ожидание заказа',taking:'Приём заказа','to-oven':'К печи',cook:'Приготовление',carry:'Перенос',handoff:'Выдача',
   }
 
@@ -533,8 +535,11 @@ export function start() {
       }).join('')}</div><h3>Владелец</h3><div class="card-list team-list">${(Object.keys(ownerUpgrades) as OwnerUpgrade[]).map(key=>{
         const item=ownerUpgrades[key]
         const offer=ownerOffer(progress,key)
+        const effect = key==='carry' && progress.production
+          ? `Поднос: ${ownerTrayCapacity(progress)} из 3 порций за рейс${offer.cost===undefined?'':' · +1 за покупку'}`
+          : item.effect
         return `<article class="card team-card"><span class="tab-icon gold">${icon('star')}</span>
-          <div class="card-main"><strong>${item.title}</strong><small>${item.effect}</small><div class="team-level">Уровень ${offer.level}/${item.costs.length}${progress.orders<offer.orders?` · ${offer.orders} заказов`:''}</div></div>
+          <div class="card-main"><strong>${item.title}</strong><small>${effect}</small><div class="team-level">Уровень ${offer.level}/${item.costs.length}${progress.orders<offer.orders?` · ${offer.orders} заказов`:''}</div></div>
           <button data-owner="${key}" id="owner-${key}" class="buy" ${offer.affordable?'':'disabled'}>${offer.cost===undefined?'Готово':coin+format(offer.cost)}</button></article>`
       }).join('')}</div>`
     } else if (panel==='progress') {
@@ -645,6 +650,7 @@ export function start() {
       const oldStage=restaurantTier(progress)
       const perk=buyGlobal(progress)
       if(perk) {
+        if(extraServiceOpen(progress)) world.openExtraCounter()
         service.setStaff(true)
         world.invalidate()
         save()
@@ -705,7 +711,7 @@ export function start() {
   window.addEventListener('pagehide',()=>save(!document.hidden))
   if(profiling) enableProfile(()=>({orders:progress.orders,active:progress.active,
     phases:stationIds.map(id=>(service.productionAt(id) ?? service.status(id)).phase),
-    guests:service.guestTraffic(),cameraRight:world.camera.right,operatorSales:service.operatorSales()}))
+    guests:service.guestTraffic(),cameraRight:world.camera.right,operatorSales:service.operatorSales(),positions:service.servicePositions()}))
   function frame(now:number) {
     const start=profiling?performance.now():0
     let hud=false
