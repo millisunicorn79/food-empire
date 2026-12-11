@@ -87,6 +87,7 @@ function notify(text:string) {
 export function start() {
   const world = createWorld(stage,mintBay)
   if(mintBay) {
+    get('game').dataset.venue='R02'
     document.querySelector('.brand h1')!.textContent=venue.name
     document.querySelector<HTMLImageElement>('.brand img')!.src=foodIcon(0)
     document.querySelector('.progress-top strong')!.textContent='Мороженое и вафли'
@@ -374,7 +375,7 @@ export function start() {
       const glyph = level===0?'lock':level===levelCap(progress)?'check':'up'
       button.querySelector('.pin-icon')!.innerHTML = icon(glyph)
       const shownCost = offer.count===0 ? quote(progress,id,1).cost : offer.cost
-      button.querySelector('.pin-cost')!.innerHTML = level===levelCap(progress)?'MAX':!level && !shownCost?'Бесплатно':coin+(shownCost<10000?format(shownCost):brief.format(shownCost))
+      button.querySelector('.pin-cost')!.innerHTML = level===levelCap(progress)?'MAX':!level && !shownCost?'Бесплатно':coin+(shownCost<(mintBay?1000:10000)?format(shownCost):brief.format(shownCost))
       button.setAttribute('aria-label',`${level===0?'Открыть':'Улучшить'} «${menu[id].title}» · ${buyLabel(id,offer)} монет`)
       button.classList.toggle('locked',level===0)
       button.title = level===0 && progress.orders<offer.orders ? `${progress.orders} / ${offer.orders} заказов` : button.getAttribute('aria-label')!

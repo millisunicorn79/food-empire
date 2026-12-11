@@ -256,3 +256,9 @@ progress::-moz-progress-bar { background: #569e71; border-radius: 999px }
 #game:has(#level-up:not([hidden])) .progress-hud { margin-top: 29px; }
 .meter[data-dish="scoop"]::after { background-image: url('/mint-scoop.svg'); }
 .meter[data-dish="waffle"]::after { background-image: url('/waffle.svg'); }
+[data-venue="R02"] .station-pin { max-inline-size: min(112px,18vh); }
+[data-venue="R02"] .pin-name { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
+[data-venue="R02"] .pin-icon, [data-venue="R02"] .pin-cost { flex-shrink: 0; }
+@media (max-height: 520px) {
+  [data-venue="R02"] .pin-name { display: none; }
+}
