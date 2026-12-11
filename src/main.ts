@@ -326,7 +326,7 @@ export function start() {
     button.className = 'station-pin'
     button.dataset.station = String(id)
     button.dataset.flavor = String(id)
-    button.innerHTML = `<span class="pin-icon"></span><span class="pin-name">${menu[id].title}</span><span class="pin-cost"></span>`
+    button.innerHTML = `<span class="pin-icon"></span><span class="pin-name">${mintBay?['Витрина','Вафли','Линия II'][id]:menu[id].title}</span><span class="pin-cost"></span>`
     if(id===0) button.id='first-crate'
     if(id===1) button.id='vanilla-crate'
     if(id===2) button.id='blueberry-crate'
@@ -547,7 +547,7 @@ export function start() {
           const offer = quote(progress,id,quantity)
           const stats = level>0 ? statMarkup(level) : `<div class="locked-copy" id="gate-${id}">${unlockText(offer)}</div>`
           const label = offerLabel(id,offer)
-          return `<article class="card station-card" data-flavor="${id}" data-recipe="${recipes[id].id}">
+          return `<article class="card station-card" data-flavor="${id}" data-recipe="${mintBay?bay.modules[id].recipe:recipes[id].id}">
             <span class="food-icon"><img src="${foodIcon(id)}" alt=""></span>
             <div class="card-main"><strong>${menu[id].title}</strong><small>${level>0?`Уровень <b id="level-${id}">${level}</b> / ${levelCap(progress)} · ${tierNames[stationStats(level,progress,id).tier]}`:menu[id].subtitle}</small><small>${level>0?menu[id].subtitle:''}</small><div class="station-stats" id="station-comparison-${id}">${comparisonText(id,offer)}</div>${stats}<p id="forecast-${id}" class="forecast">${forecastText(id,offer)}</p><p id="station-flow-${id}" class="station-flow"></p></div>
             <button id="buy-${id}" data-buy="${id}" class="buy" ${offer.affordable && !unpacking.has(id)?'':'disabled'}><span>${label}</span>${level===levelCap(progress)?icon('check'):`<span>${coin}<b class="offer-cost">${buyLabel(id,offer)}</b></span>`}</button></article>`

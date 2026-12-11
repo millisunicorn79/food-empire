@@ -779,6 +779,10 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
     if(!lane.meter.hidden) {
       const prepared=Math.min(1,lane.timer/lane.duration)
       lane.meter.style.setProperty('--progress',`${prepared*360}deg`)
+      if(mintBay) {
+        const dish=lane.sideStage || id===1?'waffle':'scoop'
+        if(lane.meter.dataset.dish!==dish) lane.meter.dataset.dish=dish
+      }
       const label=(mintBay?bay.modules[lane.sideStage?1:id].steps:recipes[id].steps)[productionStep(prepared)]
       if(lane.meter.dataset.operation!==label) lane.meter.dataset.operation=label
     }

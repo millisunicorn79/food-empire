@@ -59,11 +59,13 @@ export function createPier(scene: T.Scene,mintBay=false) {
 
   box(scenery, palette.wood, 0, -.01, deckCenter, deckWidth, .30, deckDepth)
   const tones = [0xdfb287, 0xd9a77b, 0xe9bf91, 0xd7a278, 0xe2b78a]
+  const bayBoards = [0xd6e5cb,0xe4e9cd,0xbad7ba,0xe8e5ce,0xc9dcbf]
   for (let i = 0; i < 33; i++) {
     const z = deckCenter + (i - 16) * .348
     const seam = Math.sin(i * 2.4) * .93 + (i % 2 ? .82 : -.82)
-    box(scenery, tones[i % tones.length], (seam - deckWidth / 2) / 2, DECK_Y - .023, z, seam + deckWidth / 2 - .025, .046, .339)
-    box(scenery, tones[(i + 2) % tones.length], (seam + deckWidth / 2) / 2, DECK_Y - .023, z, deckWidth / 2 - seam - .025, .046, .339)
+    const boards=mintBay && z<.63 ? bayBoards:tones
+    box(scenery, boards[i % boards.length], (seam - deckWidth / 2) / 2, DECK_Y - .023, z, seam + deckWidth / 2 - .025, .046, .339)
+    box(scenery, boards[(i + 2) % boards.length], (seam + deckWidth / 2) / 2, DECK_Y - .023, z, deckWidth / 2 - seam - .025, .046, .339)
   }
 
   for (const x of [-4.84, 4.84]) {

@@ -2,9 +2,9 @@ export const bay = {
   id:'R02', name:'Мятная бухта', world:1, startingCoins:12, maxLevel:50,
   milestones:[10,25,50], goals:{orders:125,revenue:9000,reserve:200,reward:380},
   modules:[
-    { title:'Мятная витрина', subtitle:'Мятное мороженое', color:0x96d5b9, group:0, unlock:0, orders:0, icon:'/mint-scoop.svg', steps:['Охлаждение','Порционирование','Подача'] },
-    { title:'Вафельница', subtitle:'Вафельный рожок', color:0xe9b678, group:1, unlock:75, orders:8, icon:'/waffle.svg', steps:['Замес','Выпекание','Сворачивание'] },
-    { title:'Холодная линия', subtitle:'Мятное мороженое', color:0x92c9ce, group:0, unlock:290, orders:24, icon:'/mint-scoop.svg', steps:['Охлаждение','Порционирование','Подача'] },
+    { title:'Мятная витрина', subtitle:'Мятное мороженое', color:0x96d5b9, recipe:'r02-mint-scoop', group:0, unlock:0, orders:0, icon:'/mint-scoop.svg', steps:['Охлаждение','Порционирование','Подача'] },
+    { title:'Вафельница', subtitle:'Вафельный рожок', color:0xe9b678, recipe:'r02-waffle', group:1, unlock:75, orders:8, icon:'/waffle.svg', steps:['Замес','Выпекание','Сворачивание'] },
+    { title:'Холодная линия', subtitle:'Мятное мороженое', color:0x92c9ce, recipe:'r02-mint-scoop', group:0, unlock:290, orders:24, icon:'/mint-scoop.svg', steps:['Охлаждение','Порционирование','Подача'] },
   ],
   perks:[
     {title:'Вторая стойка',detail:'Открывает отдельную позицию выдачи',cost:36,stations:1},
