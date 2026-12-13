@@ -111,3 +111,7 @@
 .map-pin.is-current,.venue-pin[data-status="AVAILABLE"],.map-pin.new-world { animation: marker-glow 2.8s ease-out 2; }
 @keyframes marker-glow { 30% { box-shadow:0 0 0 6px #fff3ad99,0 2px 6px #274f465e; } }
 @media (prefers-reduced-motion: reduce) { .map-pin { animation:none !important; } }
+.map-viewport { background:linear-gradient(145deg,#a8ddd0,#56aeb0); }
+.map-pin::after { content:''; position:absolute; inset:-5px; }
+.map-paused { color:#52695d; font-size:.72rem; white-space:nowrap; }
+@media (max-width:380px) { .map-paused { font-size:.63rem; white-space:normal; } }

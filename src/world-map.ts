@@ -36,6 +36,7 @@ export function openWorldMap(progress:MapProgress, onClose:(transition:boolean)=
         <button type="button" class="map-control" data-action="in" aria-label="Увеличить карту">+</button>
       </div>
       <button type="button" class="map-control map-locate" data-action="locate">К ресторану</button>
+      <span class="map-paused">Смена на паузе</span>
       <button type="button" class="map-control map-return" data-action="close">В смену</button>
     </footer>`
   document.body.append(dialog)
@@ -90,7 +91,7 @@ export function openWorldMap(progress:MapProgress, onClose:(transition:boolean)=
     dialog.querySelector('#map-view-title')!.textContent=group?worldName(group.id):'Ресторанная империя'
     dialog.querySelector('#map-view-detail')!.textContent=group?
       `${group.done} из ${group.total} · ${group.unlocked?themeFor(group.id).description:'Откроется после завершения предыдущего мира'}`:
-      `Текущий мир · ${worldName(progress.world)}`
+      `Текущий мир · ${worldName(progress.world)} · ${progress.venue(progress.current).entry.name}${progress.playableDone===progress.playableTotal?' · Доступные рестораны пройдены':''}`
     dialog.querySelector<HTMLButtonElement>('[data-action="overview"]')!.hidden=overview
     fit=Math.min(viewport.clientWidth/width,viewport.clientHeight/height)
     move()
@@ -131,7 +132,7 @@ export function openWorldMap(progress:MapProgress, onClose:(transition:boolean)=
     selected=id
     pins.querySelectorAll('[data-venue-id]').forEach(pin=>pin.setAttribute('aria-pressed',String((pin as HTMLElement).dataset.venueId===id)))
     details.hidden=false
-    const blocked=info.predecessor?`Сначала завершите «${info.predecessor.name}».`:'Первое заведение кампании.'
+    const blocked=info.predecessor?(info.predecessorDone?`«${info.predecessor.name}» уже завершён.`:`Сначала завершите «${info.predecessor.name}».`):'Первое заведение кампании.'
     const condition=info.development==='PLANNED'?
       `Появится в следующих обновлениях. ${blocked}`:
       info.canTransition?'Условия выполнены. Подтвердите переход через LEVEL UP.':
@@ -139,8 +140,8 @@ export function openWorldMap(progress:MapProgress, onClose:(transition:boolean)=
       info.status==='LOCKED'?`${blocked} Для перехода нужны три модуля, уровень 25 и выполненные цели R01.`:
       info.status==='COMPLETED'?'Цели ресторана выполнены.': 'Ваша текущая смена.'
     const history=info.history
-    const metrics=history?[`${number.format(Number(history.orders)||0)} заказов`,`${number.format(Number(history.revenue)||0)} монет выручки`].join(' · '):''
-    const reward=id==='R01'?'При переходе · 10 кристаллов':id==='R02'?'За завершение · 380 монет':''
+    const metrics=history?[`${number.format(Number(history.orders)||0)} заказов`,`${number.format(Number(history.revenue)||0)} монет выручки`,`${Math.floor((Number(history.active)||0)/60)} мин игры`].join(' · '):''
+    const reward=id==='R01'?'За завершение · 150 монет. За переход · 10 кристаллов.':id==='R02'?'За завершение · 380 монет':''
     const picture=id==='R01'?'/map/r01.webp':id==='R02'?'/map/r02.webp':null
     details.innerHTML=`
       <div class="map-miniature">${picture?`<img src="${picture}" alt="">`:'<canvas width="250" height="160" aria-hidden="true"></canvas>'}</div>
@@ -149,7 +150,7 @@ export function openWorldMap(progress:MapProgress, onClose:(transition:boolean)=
         <h3 tabindex="-1">${entry.name}</h3>
         <div class="map-venue-status">${statusNames[info.status]}${info.development==='PLANNED'?' · Запланирован':''}</div>
         <p>${entry.menu} · ${entry.service}</p><p>${condition}</p>
-        ${metrics?`<p>${metrics}</p>`:''}${reward?`<p class="map-reward">${reward}</p>`:''}
+        ${metrics?`<p>${metrics}</p>`:''}${info.active && info.status!=='COMPLETED'?`<p>Прогресс смены · ${info.progress}%</p>`:''}${reward?`<p class="map-reward">${reward}</p>`:''}
         ${info.active?'<button type="button" class="map-control map-return" data-action="close">Продолжить</button>':
           info.canTransition?'<button type="button" class="map-control map-return" data-action="transition">Условия LEVEL UP</button>':''}
       </div>

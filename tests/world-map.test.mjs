@@ -46,3 +46,14 @@ test('legacy reward neither unlocks a shared venue nor rewrites the profile',()=
   assert.equal(map.completed,1)
   assert.equal(map.venue('R02').canTransition,false)
 })
+
+test('a later world opens only after the whole preceding region is complete',()=>{
+  const shift=readProgress(null,null,null,true)
+  const base={current:'R01',unlocked:['R01'],crystals:0}
+  const partial=mapProgress({...base,completed:[{restaurant:'R07'}]},shift)
+  assert.equal(partial.worlds[1].unlocked,false)
+  const complete=mapProgress({...base,completed:campaignGraph.worlds.get(1).map(venue=>({restaurant:venue.id}))},shift)
+  assert.equal(complete.worlds[1].unlocked,true)
+  assert.equal(complete.worldsDone,1)
+  assert.equal(complete.venue('R08').development,'PLANNED')
+})

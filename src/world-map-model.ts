@@ -1,5 +1,5 @@
 import { restaurants, r01Transition, type Campaign } from './campaign.ts'
-import type { Progress } from './economy.ts'
+import { restaurantProgress, type Progress } from './economy.ts'
 import { restaurantCatalog } from './restaurant-catalog.ts'
 
 export const worldTitles = [
@@ -43,7 +43,7 @@ export function mapProgress(profile:History|null, shift:Progress, graph=campaign
   const unlocked=new Set<string>(profile?.unlocked ?? ['R01'])
   const worlds=Array.from(graph.worlds,([id,venues])=>({
     id,venues,total:venues.length,done:venues.filter(venue=>completed.has(venue.id)).length,
-    unlocked:venues[0].id===graph.venues.keys().next().value || completed.has(graph.previous.get(venues[0].id)?.id ?? ''),
+    unlocked:id===1 || Boolean(graph.worlds.get(id-1)?.every(venue=>completed.has(venue.id))),
   }))
   const ready=r01Transition(shift).ready
   return {
@@ -58,8 +58,12 @@ export function mapProgress(profile:History|null, shift:Progress, graph=campaign
       const predecessor=graph.previous.get(id)
       const status:VenueStatus=completed.has(id)?'COMPLETED':id===current?'CURRENT':
         content && (unlocked.has(id) || id==='R02' && current==='R01' && ready)?'AVAILABLE':'LOCKED'
-      return {entry,predecessor,status,development:content?'PLAYABLE' as const:'PLANNED' as const,
-        thumbnail:content?.thumbnail,active:id===current,history:profile?.completed.find(record=>record.restaurant===id),
+      const active=id===current
+      const history=profile?.completed.find(record=>record?.restaurant===id) ??
+        (active && completed.has(id) ? {orders:shift.orders,revenue:shift.lifetime,active:shift.active}:undefined)
+      return {entry,predecessor,predecessorDone:predecessor && completed.has(predecessor.id),status,
+        development:content?'PLAYABLE' as const:'PLANNED' as const,
+        thumbnail:content?.thumbnail,active,history,progress:active?Math.floor(restaurantProgress(shift)):undefined,
         canTransition:id==='R02' && current==='R01' && ready}
     },
   }

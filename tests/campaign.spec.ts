@@ -81,8 +81,23 @@ test('retry after a failed R02 asset load preserves the committed transition',as
   },{slot,saved})
   await page.goto('/?kitchen=shared')
   await page.locator('#level-up').click()
-  const mainBundle='**/assets/main-*.js'
-  await page.route(mainBundle,route=>route.abort())
+  // Put the next import at a new URL so WebKit cannot satisfy it from its module cache.
+  const navigation=await page.evaluate(()=>location.href)
+  const bootstrap=/(?:\/assets\/index-[^"?]+\.js|\/src\/bootstrap\.ts)$/
+  const fault=/[?&]qa-r02-fault=1$/
+  await page.route(navigation,async route=>{
+    const response=await route.fetch()
+    const html=(await response.text()).replace(/src="([^"]+)"/g,(match,src:string)=>
+      bootstrap.test(src)?`src="${src}?qa-bootstrap=1"`:match)
+    await route.fulfill({response,body:html})
+  })
+  const bootstrapRequest=/[?&]qa-bootstrap=1$/
+  await page.route(bootstrapRequest,async route=>{
+    const response=await route.fetch()
+    const body=(await response.text()).replace(/(import\(["']\.\/main(?:-[\w-]+\.js|\.ts))(["'])/, '$1?qa-r02-fault=1$2')
+    await route.fulfill({response,body})
+  })
+  await page.route(fault,route=>route.abort())
   await page.locator('#confirm-transition').click()
   await expect(page.locator('#startup-retry')).toBeVisible({timeout:30000})
   const archive=await page.evaluate(({slot,campaign})=>({
@@ -91,7 +106,9 @@ test('retry after a failed R02 asset load preserves the committed transition',as
   }),{slot,campaign})
   expect(archive).toMatchObject({shift:{levels:[25,25,25],coins:60,rewardClaimed:true},
     profile:{current:'R02',crystals:10,completed:[{restaurant:'R01'}]}})
-  await page.unroute(mainBundle)
+  await page.unroute(navigation)
+  await page.unroute(bootstrapRequest)
+  await page.unroute(fault)
   await page.locator('#startup-retry').click()
   await expect(page.locator('.brand h1')).toHaveText('Мятная бухта')
   await expect(page.locator('#open-restaurant')).toBeVisible()

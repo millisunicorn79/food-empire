@@ -57,16 +57,26 @@ function route(ctx:CanvasRenderingContext2D, points:readonly Point[],color:strin
   }
   ctx.strokeStyle=color; ctx.lineWidth=width; ctx.lineCap='round'; ctx.setLineDash(dash); ctx.stroke(); ctx.setLineDash([])
 }
+function shoreline(ctx:CanvasRenderingContext2D,points:number[][],color:string) {
+  const last=points.at(-1)!
+  ctx.beginPath()
+  ctx.moveTo((last[0]+points[0][0])/2,(last[1]+points[0][1])/2)
+  points.forEach(([x,y],i)=>{
+    const next=points[(i+1)%points.length]
+    ctx.quadraticCurveTo(x,y,(x+next[0])/2,(y+next[1])/2)
+  })
+  ctx.closePath();ctx.fillStyle=color;ctx.fill()
+}
 function island(ctx:CanvasRenderingContext2D,x:number,y:number,rx:number,ry:number,theme:Theme,seed:number) {
   const rng=random(seed)
   const coast=Array.from({length:20},(_,i)=>{
     const angle=i/20*Math.PI*2,variation=.87+rng()*.19
     return [x+Math.cos(angle)*rx*variation,y+Math.sin(angle)*ry*variation]
   })
-  polygon(ctx,coast.map(([a,b])=>[x+(a-x)*1.18,y+(b-y)*1.22+8]),'#78c9c0')
-  polygon(ctx,coast.map(([a,b])=>[a,b+15]),theme.shade)
-  polygon(ctx,coast,theme.sand)
-  polygon(ctx,coast.map(([a,b])=>[x+(a-x)*.91,y+(b-y)*.85-4]),theme.turf)
+  shoreline(ctx,coast.map(([a,b])=>[x+(a-x)*1.18,y+(b-y)*1.22+8]),'#78c9c0')
+  shoreline(ctx,coast.map(([a,b])=>[a,b+15]),theme.shade)
+  shoreline(ctx,coast,theme.sand)
+  shoreline(ctx,coast.map(([a,b])=>[x+(a-x)*.91,y+(b-y)*.85-4]),theme.turf)
 }
 function tree(ctx:CanvasRenderingContext2D,x:number,y:number,s:number,world:number) {
   oval(ctx,x+s*.3,y+1,s*.95,s*.34,'#3b6a6048')
@@ -196,6 +206,15 @@ export function paintMap(ctx:CanvasRenderingContext2D,geometry:ReturnType<typeof
       if(group[0]) paintBuilding(ctx,p.x+r*.20,p.y+17,r/144,group[0],id+4)
     })
     return
+  }
+  const regionalRandom=random(501+world)
+  for(let i=0;i<42;i++) {
+    const x=width*(.12+regionalRandom()*.76),y=height*(.18+regionalRandom()*.57)
+    if((world===4 || world===6) || points.some(point=>Math.hypot(point.x-x,point.y-y)<79)) continue
+    if(world===3 && i%5===0) mountain(ctx,x,y,18+regionalRandom()*18)
+    else if(world===2 || world===5) oval(ctx,x,y,11+regionalRandom()*19,6,'#e5d3b39e')
+    else if(i%3===0) tree(ctx,x,y,7+regionalRandom()*6,world)
+    else oval(ctx,x,y,13+regionalRandom()*20,4,'#e4e6ac66')
   }
   route(ctx,points,'#8e76565c',21)
   route(ctx,points,world===4 || world===6?'#cf9b6b':'#f3d8a1',16)
