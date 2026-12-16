@@ -51,11 +51,16 @@ export function readEquipment(raw:string|null):Loadout|null {
 const neutral:Readonly<Record<Bonus,number>> = Object.freeze({movement:0,cooking:0,capacity:0,profit:0,quick:0,staff:0})
 const applied = new WeakMap<object,typeof neutral>()
 export const equipmentBonuses = (shift:object) => applied.get(shift) ?? neutral
-export function applyEquipment(shift:object,loadout:Loadout) {
+export const trayLevelMovement=(level:number)=>(level-1)*.01
+export const itemValue=(value:number,level:number,whole=false)=>whole?value:value*(1+(level-1)*.12)
+export function applyEquipment(shift:object,loadout:Loadout,levels:Partial<Record<string,number>>={}) {
   const effects={...neutral}
   for(const [slot,id] of Object.entries(loadout)) {
     const item=equipmentItem(id)
-    if(item?.slot===slot) effects[item.bonus]+=item.value
+    if(item?.slot!==slot) continue
+    const level=levels[item.id] ?? 1
+    effects[item.bonus]+=itemValue(item.value,level,item.bonus==='capacity')
+    if(item.bonus==='capacity') effects.movement+=trayLevelMovement(level)
   }
   effects.movement=Math.min(effects.movement,.20)
   effects.cooking=Math.min(effects.cooking,.25)

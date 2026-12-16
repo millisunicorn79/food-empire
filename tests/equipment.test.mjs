@@ -59,3 +59,11 @@ test('upgrade projections keep the loadout and leave both base and sibling level
   assert.ok(forecast<=before*1.35)
   assert.deepEqual(state.levels,[16,16,16])
 })
+
+test('upgrading a tray increases movement while preserving its integral capacity',()=>{
+  const state=readProgress(JSON.stringify({production:'shared-v1',levels:[16,0,0]}),null,null,true)
+  const unequipped=walkSpeed(state,0)
+  applyEquipment(state,{tool:'cream-tray'},{'cream-tray':3})
+  assert.equal(walkSpeed(state,0),unequipped*1.02)
+  assert.equal(ownerTrayCapacity(state),2)
+})

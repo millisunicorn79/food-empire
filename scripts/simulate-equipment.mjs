@@ -33,7 +33,8 @@ for(const [venue,profile] of Object.entries(cases)) {
     for(let seed of [7,19,43]) {
       Math.random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296)
       const state=readProgress(JSON.stringify({...profile,production:'shared-v1',journey:true,restaurantOpened:true}),null,null,true,profile.restaurant)
-      applyEquipment(state,loadout)
+      const levels=process.argv.includes('--upgraded') ? Object.fromEntries(Object.values(loadout).map(id=>[id,3])) : {}
+      applyEquipment(state,loadout,levels)
       const service=createService(new Scene(),testNode(),state,{project(){},completed(){}},0)
       for(let tick=0;tick<4800;tick++) {
         state.active=(tick+1)*.05

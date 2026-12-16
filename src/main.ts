@@ -1,4 +1,7 @@
-import { copyEquipment, applyEquipment, bonusLabels, equipmentCatalog, equipmentItem, equipmentKey, rarities, readEquipment, slots, type Loadout } from './equipment.ts'
+import { applyEquipment, bonusLabels, copyEquipment, equipmentBonuses, equipmentKey } from './equipment.ts'
+import { changeInventory, inventoryKey, readInventory, type InventoryAction } from './inventory.ts'
+import { inventoryMarkup, itemLevels, tentativeLoadout, type InventoryFilters } from './inventory-panel.ts'
+import { createOwnerPreview } from './owner-preview.ts'
 import { mapProgress } from './world-map-model.ts'
 import { bay } from './bay.ts'
 import { bayShiftKey, campaignKey, readCampaign, recordBayCompletion, recoverTransition, restaurants, r01Transition, transitionR01 } from './campaign.ts'
@@ -43,10 +46,14 @@ let stale=false
 const previous=isolatedKitchen || mintBay?null:load(PREVIOUS_KEY)
 const legacy=isolatedKitchen || mintBay?null:load(LEGACY_KEY)
 const progress = readProgress(lastSaved,previous,legacy,true,mintBay?'R02':undefined)
-const wardrobeKey=equipmentKey(sourceShiftKey)
+const oldWardrobeKey=equipmentKey(sourceShiftKey)
+const wardrobeKey=inventoryKey(sourceShiftKey)
 let wardrobeRaw=load(wardrobeKey)
-let wardrobe=readEquipment(wardrobeRaw)
-applyEquipment(progress,wardrobe ?? {})
+let wardrobe=readInventory(wardrobeRaw,load(oldWardrobeKey))
+function activateWardrobe() {
+  applyEquipment(progress,wardrobe?.equipped ?? {},wardrobe ? itemLevels(wardrobe) : {})
+}
+activateWardrobe()
 const venue=mintBay?restaurants.R02:restaurants.R01
 const menu=mintBay?bay.modules:stations
 const foodIcon=(id:Station)=>mintBay?bay.modules[id].icon:'/donut.svg'
@@ -114,6 +121,20 @@ export function start() {
   let panel: 'stations'|'team'|'settings'|'progress'|'offline'|'finale'|'opening'|'transition'|'equipment' = 'stations'
   let stageWidth = stage.clientWidth, stageHeight = stage.clientHeight
   const body = get('panel-body')
+  const inventoryFilters:InventoryFilters={slot:'',rarity:'',sort:'name'}
+  let selectedItem=''
+  let tryOn=false
+  let ownerPreview:ReturnType<typeof createOwnerPreview>|undefined
+  let previewResize:ResizeObserver|undefined
+  let previewUnavailable=false
+
+  function releaseOwnerPreview() {
+    previewResize?.disconnect()
+    previewResize=undefined
+    ownerPreview?.dispose()
+    ownerPreview=undefined
+    previewUnavailable=false
+  }
   const pins:HTMLButtonElement[] = []
   const unpacking=new Map<Station,{start:number; particles:boolean}>()
   let selected:Station|null=null
@@ -271,47 +292,74 @@ export function start() {
     },
     completed(reward,x,z) {
       save()
-      update(panel==='equipment')
+      update()
       finishIfReady()
       flyCoins(reward.amount,x,z,reward.tip,reward.perfect)
     },
   },motion)
 
-  service.equipOwner(wardrobe ?? {})
+  service.equipOwner(wardrobe?.equipped ?? {})
   if(progress.restaurantOpened && !progress.levels[0]) service.showOwner()
 
   function wardrobeOrders() {
-    const archived=mintBay ? campaign.completed.find(record=>record?.restaurant==='R01')?.orders : undefined
-    return progress.orders+(typeof archived==='number' && Number.isSafeInteger(archived) && archived>0 ? archived : 0)
+    const current=mintBay?'R02':'R01'
+    return (campaign?.completed ?? []).reduce((total,record)=>{
+      if(!record || record.restaurant===current || !Number.isSafeInteger(record.orders) || record.orders<0) return total
+      return Math.min(Number.MAX_SAFE_INTEGER,total+record.orders)
+    },progress.orders)
   }
 
-  function changeEquipment(id:string) {
+  function refreshOwnerPreview() {
+    const host=document.getElementById('inventory-preview')
+    if(!host || !wardrobe) return
+    const loadout=tryOn ? tentativeLoadout(wardrobe,selectedItem) : wardrobe.equipped
+    try {
+      if(previewUnavailable) throw new Error('preview unavailable')
+      ownerPreview ??= createOwnerPreview(loadout)
+      ownerPreview.update(loadout)
+      host.replaceChildren(ownerPreview.canvas)
+      const preview=ownerPreview
+      previewResize?.disconnect()
+      previewResize=new ResizeObserver(()=>preview.resize(host))
+      previewResize.observe(host)
+    } catch {
+      releaseOwnerPreview()
+      previewUnavailable=true
+      host.textContent='Предпросмотр недоступен на этом устройстве'
+    }
+  }
+
+  function writeInventory(action:InventoryAction,id:string) {
     const current=load(wardrobeKey)
     if(current!==wardrobeRaw) {
       wardrobeRaw=current
-      wardrobe=readEquipment(wardrobeRaw)
-      applyEquipment(progress,wardrobe ?? {})
-      service.equipOwner(wardrobe ?? {})
-      renderPanel()
-      notify('Экипировка обновлена в другой вкладке')
+      wardrobe=readInventory(wardrobeRaw,load(oldWardrobeKey))
+      activateWardrobe()
+      service.equipOwner(wardrobe?.equipped ?? {})
+      if(panel==='equipment' && dialog.open) renderPanel()
+      notify('Инвентарь обновлён в другой вкладке')
       return
     }
-    const item=equipmentItem(id)
-    if(!wardrobe || !item || item.orders>wardrobeOrders()) return
-    const next:Loadout={...wardrobe}
-    if(next[item.slot]===id) delete next[item.slot]
-    else next[item.slot]=id
-    const serialized=JSON.stringify({version:1,equipped:next})
+    if(!wardrobe || !slotIsCurrent()) return
+    const next=changeInventory(wardrobe,id,wardrobeOrders(),action)
+    if(!next) return
+    const serialized=JSON.stringify(next)
     try { localStorage.setItem(wardrobeKey,serialized) } catch {
-      notify('Не удалось сохранить экипировку')
+      notify('Не удалось сохранить инвентарь')
       return
     }
     wardrobeRaw=serialized
     wardrobe=next
-    applyEquipment(progress,next)
-    service.equipOwner(next)
-    renderPanel()
+    tryOn=false
+    activateWardrobe()
+    service.equipOwner(next.equipped)
+    if(panel==='equipment' && dialog.open) renderPanel()
     void audio.chime('perk')
+  }
+
+  async function inventoryAction(action:InventoryAction,id:string) {
+    if(navigator.locks) await navigator.locks.request(wardrobeKey,()=>writeInventory(action,id))
+    else writeInventory(action,id)
   }
 
   function syncCompletedBay() {
@@ -599,23 +647,20 @@ export function start() {
         }).join('')}</div>`
       syncDiagnostics()
     } else if (panel==='equipment') {
-      get('panel-title').textContent = 'Экипировка'
+      get('panel-title').textContent = 'Инвентарь'
       const orders=wardrobeOrders()
-      get('panel-description').textContent = wardrobe ? `Открывается за заказы кампании · ${format(orders)}` : 'Сохранение экипировки недоступно'
-      body.innerHTML=Object.entries(slots).map(([slot,label])=>`
-        <section class="equipment-slot"><h3>${label}</h3>
-        ${equipmentCatalog.filter(item=>item.slot===slot).map(item=>{
-          const active=wardrobe?.[item.slot]===item.id
-          const unlocked=item.orders<=orders
-          const rarity=rarities[item.rarity]
-          const effect=item.bonus==='capacity'
-            ? '+1 порция за рейс в пределах темпа кухни, максимум 3'
-            : `${bonusLabels[item.bonus]} · +${Math.round(item.value*100)}%`
-          return `<article class="card equipment-card" style="--rarity:${rarity.color}"><div class="card-main">
-            <strong>${item.name}</strong><small class="equipment-rarity">${rarity.label}</small><small>${effect}</small></div>
-            <button id="equip-${item.id}" data-equip="${item.id}" class="buy" aria-label="${item.name} · ${active?'Снять':unlocked?'Надеть':item.orders+' заказов'}" ${unlocked && wardrobe?'':'disabled'}>${active?'Снять':unlocked?'Надеть':item.orders+' заказов'}</button>
-          </article>`
-        }).join('')}</section>`).join('')
+      get('panel-description').textContent = wardrobe ? `Заказы кампании · ${format(orders)} · смена на паузе` : 'Сохранение инвентаря недоступно'
+      body.innerHTML=wardrobe ? inventoryMarkup(wardrobe,orders,inventoryFilters,selectedItem,tryOn) : ''
+      const bonuses=document.getElementById('inventory-bonuses')
+      if(bonuses) {
+        const active=equipmentBonuses(progress)
+        const effects=(Object.keys(active) as (keyof typeof active)[]).filter(key=>active[key]>0)
+        bonuses.textContent=effects.length ? effects.map(key=>
+          key==='capacity' ? `${bonusLabels[key]} +${active[key]}` :
+            `${bonusLabels[key]} +${statNumber.format(active[key]*100)}%`,
+        ).join(' · ') : 'Бонусы комплекта отсутствуют'
+      }
+      refreshOwnerPreview()
     } else if (panel==='team') {
       get('panel-title').textContent = 'Команда'
       get('panel-description').textContent = 'Нанимайте сотрудников и приглашайте гостей'
@@ -671,6 +716,7 @@ export function start() {
 
   function showPanel(next:typeof panel) {
     closeStation()
+    if(panel==='equipment' && next!==panel) releaseOwnerPreview()
     panel = next
     renderPanel()
     dialog.scrollTop = 0
@@ -693,6 +739,7 @@ export function start() {
   get('settings').addEventListener('click',()=>showPanel('settings'))
   get('close').addEventListener('click',()=>dialog.close())
   dialog.addEventListener('close',()=>{
+    releaseOwnerPreview()
     syncTutorial()
     if(panel==='offline') {
       progress.offlineNotice=null
@@ -707,6 +754,13 @@ export function start() {
     const zoomed = world.toggleZoom()
     get('zoom').setAttribute('aria-pressed',String(zoomed))
     get('zoom').setAttribute('aria-label',zoomed?'Отдалить камеру':'Приблизить камеру')
+  })
+  body.addEventListener('change',event=>{
+    if(panel!=='equipment' || !(event.target instanceof HTMLSelectElement)) return
+    const key=event.target.id.slice('inventory-'.length)
+    if(key!=='slot' && key!=='rarity' && key!=='sort') return
+    inventoryFilters[key]=event.target.value
+    renderPanel()
   })
   body.addEventListener('click',event=>{
     const button = (event.target as HTMLElement).closest('button')
@@ -744,7 +798,25 @@ export function start() {
       return
     }
     if(button.id==='open-equipment') showPanel('equipment')
-    if(button.dataset.equip) changeEquipment(button.dataset.equip)
+    if(button.dataset.item) {
+      selectedItem=button.dataset.item
+      tryOn=false
+      renderPanel()
+      get('inventory-try').focus({preventScroll:true})
+      get('inventory-try').scrollIntoView({block:'nearest'})
+    }
+    if(button.dataset.inventoryAction) {
+      void inventoryAction(button.dataset.inventoryAction as InventoryAction,selectedItem)
+        .catch(()=>notify('Не удалось изменить инвентарь'))
+    }
+    if(button.id==='inventory-try') {
+      tryOn=!tryOn
+      button.setAttribute('aria-pressed',String(tryOn))
+      refreshOwnerPreview()
+      get('inventory-preview').scrollIntoView({block:'nearest'})
+    }
+    if(button.id==='rotate-owner-left') ownerPreview?.rotate(-Math.PI/8)
+    if(button.id==='rotate-owner-right') ownerPreview?.rotate(Math.PI/8)
     if(button.id==='open-campaign') void showWorldMap()
     if(button.id==='skip-guide') {
       progress.tutorialSkipped=true
@@ -867,7 +939,7 @@ export function start() {
     if(document.documentElement.dataset.boot==='error') return
     let elapsed = Math.max(0,Math.min(1,(now-previous)/1000))
     previous = now
-    if(mapOpen) {
+    if(mapOpen || (dialog.open && panel==='equipment')) {
       requestAnimationFrame(frame)
       return
     }
