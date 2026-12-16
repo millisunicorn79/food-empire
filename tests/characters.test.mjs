@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { Mesh, Scene } from 'three'
-import { person, pose, VISITOR_VARIANTS } from '../src/characters.ts'
+import { ownerWardrobe, person, pose, VISITOR_VARIANTS } from '../src/characters.ts'
 
 const scene = new Scene()
 const meshes = root => {
@@ -47,4 +47,21 @@ test('gait advances with actual travel and action poses settle with reduced moti
   for(let i=0;i<30;i++) pose(actor,i*.016,'serve',0,.016)
   assert.ok(actor.arms[1].rotation.x< -1.2)
   assert.ok(Math.abs(actor.legs[0].rotation.x)<.001)
+})
+
+test('gear switches on the owner clone without mutating templates or accumulating meshes',()=>{
+  const owner=person(scene,1,'owner')
+  const baseline=meshes(owner.root).length
+  const dress=ownerWardrobe(owner)
+  dress({head:'linen-cap',clothes:'mint-apron',shoes:'pier-shoes',accessory:'copper-badge'})
+  const equipped=meshes(owner.root).length
+  assert.ok(equipped>baseline)
+  for(let i=0;i<30;i++) {
+    dress({})
+    const effective=meshes(owner.root).filter(mesh=>mesh.parent.visible)
+    assert.equal(effective.length,baseline)
+    dress({head:'linen-cap',clothes:'mint-apron',shoes:'pier-shoes',accessory:'copper-badge'})
+  }
+  assert.equal(meshes(owner.root).length,equipped)
+  assert.equal(meshes(person(scene,1,'owner').root).length,baseline)
 })

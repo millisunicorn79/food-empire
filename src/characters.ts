@@ -2,6 +2,7 @@ import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { batchRigid, group, mesh } from './models.ts'
 
+import { equipmentItem, type Loadout } from './equipment.ts'
 export const VISITOR_VARIANTS = 32
 export type Role = 'guest' | 'owner' | 'chef' | 'cashier' | 'helper'
 const panel = new RoundedBoxGeometry(1, 1, 1, 1, .19)
@@ -276,5 +277,47 @@ export function pose(p:Person,time:number,mode:Pose,motion:number,dt:number,dist
     const groundedAction = carrying || mode==='cook' || mode==='serve' || mode==='accept' || mode==='pay' || mode==='joy'
     arm.rotation.x=T.MathUtils.lerp(arm.rotation.x,armAngle*(groundedAction?1:motion),mix)
     arm.rotation.z=T.MathUtils.lerp(arm.rotation.z,side*armSpread,mix)
+  }
+}
+
+// Gear attaches to the cloned owner rig. The shared templates retain their original meshes.
+export function ownerWardrobe(owner:Person) {
+  const pieces=new Map<string,T.Group[]>()
+  return (loadout:Loadout) => {
+    for(const models of pieces.values()) for(const model of models) model.visible=false
+    for(const id of Object.values(loadout)) {
+      const item=equipmentItem(id)
+      if(!item || item.slot==='tool') continue
+      let models=pieces.get(id)
+      if(!models) {
+        const color=item.color
+        if(item.slot==='head') {
+          const hat=group(owner.head,0,.28,-.055)
+          oval(hat,color,0,.1,0,.414,id==='linen-cap'?.225:.127,.349)
+          rounded(hat,color,0,.033,.06,.697,.098,.52)
+          rounded(hat,cream,0,.038,.314,.181,.067,.024)
+          models=[hat]
+        } else if(item.slot==='clothes') {
+          const coat=group(owner.body,0,.60,.179)
+          rounded(coat,color,0,0,.017,.336,.41,.122)
+          rounded(coat,cream,0,-.076,.082,.148,.085,.025)
+          models=[coat]
+        } else if(item.slot==='shoes') {
+          models=owner.legs.map(leg=>{
+            const shoe=group(leg,0,-.382,.056)
+            oval(shoe,color,0,0,0,.112,.076,.157)
+            rounded(shoe,cream,0,-.043,.042,.174,.035,.205)
+            return shoe
+          })
+        } else {
+          const badge=group(owner.body,-.128,.80,.233)
+          oval(badge,color,0,0,0,.061,.061,.024)
+          rounded(badge,cream,0,0,.019,.053,.017,.015)
+          models=[badge]
+        }
+        pieces.set(id,models)
+      }
+      for(const model of models) model.visible=true
+    }
   }
 }

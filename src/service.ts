@@ -1,9 +1,10 @@
+import { equipmentItem, quickPreparation, type Loadout } from './equipment.ts'
 import { bay } from './bay.ts'
 import { bayPortion } from './bay-models.ts'
 import * as T from 'three'
 import { assignOrder, buffs, completeOrder, extraServiceOpen, guestInterval, ownerTrayCapacity, portionsFor, preparationTime, registerDuration, stationCapacity, stationIds, staffForStation, stations, walkSpeed, type Progress, type Station, type Ticket } from './economy.ts'
 import { bakedDonut, batchRigid, box, cylinder, group } from './models.ts'
-import { person, pose, VISITOR_VARIANTS, type Person, type Pose } from './characters.ts'
+import { ownerWardrobe, person, pose, VISITOR_VARIANTS, type Person, type Pose } from './characters.ts'
 import { productionStep, recipes, StationReservations, type WorkPhase } from './production.ts'
 import { advance, angleToward, DECK_Y, ENTRY_Z, EXTRA_COUNTER_X, GUEST_Z, LANE_X, QUEUE_GAP, SEPARATION, SERVICE_Z, STAFF_AISLE_Z, staffAisle, staffRoute, WORK_Z, type Point } from './routes.ts'
 
@@ -104,6 +105,11 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
       reservations:new StationReservations<Guest>(id,position===3),finished:[],served:0,recoveries:0 }
   }
   const machines=stationIds.map(id=>makeLane(id))
+  const defaultTrayMaterial=(machines[0].tray.children[0] as T.Mesh).material
+  const dressOwner=ownerWardrobe(machines[0].worker)
+  const toolBands=new Map<number,T.Mesh>()
+  let trayColor:number|undefined
+  const trayMaterials=new Map<number,T.MeshStandardMaterial>()
   const lanes=machines.slice()
   function syncServicePositions() {
     if(!extraServiceOpen(progress) || lanes.length>3) return
@@ -562,6 +568,12 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
     const serviceSpeed = registerDuration(progress,effortId,stationCashiers)
     const register = {x:position===3?x:x+CHEF_OFFSET,z:SERVICE_Z}
     const pace = walkSpeed(progress,effortId)
+    const trayBase=lane.tray.children[0] as T.Mesh
+    const base=trayColor===undefined ? undefined : trayMaterials.get(trayColor)
+    trayBase.material=effortId===0 && base ? base : defaultTrayMaterial
+    const secondBase=lane.secondTray.children[0] as T.Mesh
+    const assistEffort=lane.assistant?.model===lanes[0].worker ? 0 : undefined
+    secondBase.material=assistEffort===0 && base ? base : defaultTrayMaterial
     const assistantRegister={x:position===3?x:x+.52,z:SERVICE_Z-.74}
     lane.timer += dt
     utensil.visible = lane.step==='cook'
@@ -605,7 +617,7 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
         const ready=job && job.machine.x!==x?moveBetweenRooms(worker,work,dt,'run',tempo):
           move(worker,work,dt,'run',[],0,tempo)
         if(job?.extra && lane.assistant && !lane.assistant.arrived) {
-          lane.assistant.arrived=moveBetweenRooms(lane.assistant.model,lane.assistant.target,dt,'run',walkSpeed(progress),.7)
+          lane.assistant.arrived=moveBetweenRooms(lane.assistant.model,lane.assistant.target,dt,'run',walkSpeed(progress,assistEffort),.7)
         }
         if(ready && (!job?.extra || lane.assistant?.arrived)) {
           if(portions>1 && !lane.assistant && (!job || job.machine.x===x)) {
@@ -616,7 +628,12 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
           const bake=preparationTime(progress,progress.levels[id],stationChefs,primary,effortId,id)
           const sideBake=side!==undefined && job?.extra
             ? preparationTime(progress,progress.levels[side],0,1,job.extra.actor===operators[0]?0:undefined,side):0
-          setStep(lane,'cook',lane.ticket?.instant ? .08 : Math.max(bake,sideBake))
+          const ownerAssist=lane.assistant?.model===lanes[0].worker
+          const duration=Math.max(
+            quickPreparation(progress,bake,effortId===0,Math.random),
+            quickPreparation(progress,sideBake,ownerAssist && sideBake>0,Math.random),
+          )
+          setStep(lane,'cook',lane.ticket?.instant ? .08 : duration)
         }
         break
       }
@@ -663,7 +680,7 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
         if(moveBetweenRooms(worker,work,dt,'run',pace*1.18)) {
           if(lane.sideStage) {
             const side=lane.ticket!.side!
-            setStep(lane,'cook',preparationTime(progress,progress.levels[side],0,1,effortId,side))
+            setStep(lane,'cook',quickPreparation(progress,preparationTime(progress,progress.levels[side],0,1,effortId,side),effortId===0,Math.random))
             break
           }
           const remaining=lane.ticket!.portions-Number(!!lane.assistant)-lane.transferred
@@ -680,8 +697,8 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
         const ready=job && job.machine.x!==x?moveBetweenRooms(worker,register,dt,'carry',pace):
           move(worker,register,dt,'carry',[],0,pace)
         const assistantReady=!lane.assistant || (job?.extra?
-          moveBetweenRooms(lane.assistant.model,assistantRegister,dt,'carry',walkSpeed(progress),.7):
-          move(lane.assistant.model,assistantRegister,dt,'carry',[],.7,walkSpeed(progress)))
+          moveBetweenRooms(lane.assistant.model,assistantRegister,dt,'carry',walkSpeed(progress,assistEffort),.7):
+          move(lane.assistant.model,assistantRegister,dt,'carry',[],.7,walkSpeed(progress,assistEffort)))
         if(ready && assistantReady) setStep(lane,'handoff',serviceSpeed+.24)
         break
       }
@@ -723,7 +740,7 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
         }
         if(lane.timer>=lane.duration && lane.ticket && lane.reservations.canSettle(lane.ticket,front,time)) {
           const ticket=lane.ticket
-          const payment=completeOrder(progress,ticket,position,progress.active)
+          const payment=completeOrder(progress,ticket,position,progress.active,effortId===0)
           lane.reservations.leave(front)
           lane.tray.visible=false
           if(front.gift) {
@@ -841,6 +858,19 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
 
   return {
     open, setStaff,
+    equipOwner(loadout:Loadout) {
+      dressOwner(loadout)
+      trayColor=equipmentItem(loadout.tool)?.color
+      for(const band of toolBands.values()) band.visible=false
+      if(trayColor===undefined) return
+      if(!trayMaterials.has(trayColor)) trayMaterials.set(trayColor,new T.MeshStandardMaterial({color:trayColor,roughness:.83,flatShading:true}))
+      let band=toolBands.get(trayColor)
+      if(!band) {
+        band=box(machines[0].utensil,trayColor,0,0,.033,.052,.052,.086)
+        toolBands.set(trayColor,band)
+      }
+      band.visible=true
+    },
     guestTraffic() {
       return lanes.flatMap(lane=>[...lane.queue,...lane.departing].map(guest=>({
         id:guest.id, lane:lane.position, x:guest.model.root.position.x, z:guest.model.root.position.z,

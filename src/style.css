@@ -268,3 +268,8 @@ progress::-moz-progress-bar { background: #569e71; border-radius: 999px }
   #world-map-button { min-width:39px; width:39px; min-height:40px; height:40px; }
   [data-venue="R02"] .hud-actions .balance[aria-label^="Кристаллы"] { padding-inline:5px; font-size:12px; }
 }
+
+.equipment-slot { display:grid; gap:.4rem; margin-block:0 .9rem; }
+.equipment-slot h3 { margin:.25rem 0 0; }
+.equipment-card { border-inline-start:.26rem solid var(--rarity); }
+.equipment-card .equipment-rarity { color:var(--rarity); font-weight:700; }

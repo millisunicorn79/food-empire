@@ -1,3 +1,4 @@
+import { applyEquipment, bonusLabels, equipmentCatalog, equipmentItem, equipmentKey, rarities, readEquipment, slots, type Loadout } from './equipment.ts'
 import { mapProgress } from './world-map-model.ts'
 import { bay } from './bay.ts'
 import { bayShiftKey, campaignKey, readCampaign, recordBayCompletion, recoverTransition, restaurants, r01Transition, transitionR01 } from './campaign.ts'
@@ -42,6 +43,10 @@ let stale=false
 const previous=isolatedKitchen || mintBay?null:load(PREVIOUS_KEY)
 const legacy=isolatedKitchen || mintBay?null:load(LEGACY_KEY)
 const progress = readProgress(lastSaved,previous,legacy,true,mintBay?'R02':undefined)
+const wardrobeKey=equipmentKey(sourceShiftKey)
+let wardrobeRaw=load(wardrobeKey)
+let wardrobe=readEquipment(wardrobeRaw)
+applyEquipment(progress,wardrobe ?? {})
 const venue=mintBay?restaurants.R02:restaurants.R01
 const menu=mintBay?bay.modules:stations
 const foodIcon=(id:Station)=>mintBay?bay.modules[id].icon:'/donut.svg'
@@ -106,7 +111,7 @@ export function start() {
   let mapOpen = false
   let mapLoading = false
   let time = 0
-  let panel: 'stations'|'team'|'settings'|'progress'|'offline'|'finale'|'opening'|'transition' = 'stations'
+  let panel: 'stations'|'team'|'settings'|'progress'|'offline'|'finale'|'opening'|'transition'|'equipment' = 'stations'
   let stageWidth = stage.clientWidth, stageHeight = stage.clientHeight
   const body = get('panel-body')
   const pins:HTMLButtonElement[] = []
@@ -266,13 +271,48 @@ export function start() {
     },
     completed(reward,x,z) {
       save()
-      update()
+      update(panel==='equipment')
       finishIfReady()
       flyCoins(reward.amount,x,z,reward.tip,reward.perfect)
     },
   },motion)
 
+  service.equipOwner(wardrobe ?? {})
   if(progress.restaurantOpened && !progress.levels[0]) service.showOwner()
+
+  function wardrobeOrders() {
+    const archived=mintBay ? campaign.completed.find(record=>record?.restaurant==='R01')?.orders : undefined
+    return progress.orders+(typeof archived==='number' && Number.isSafeInteger(archived) && archived>0 ? archived : 0)
+  }
+
+  function changeEquipment(id:string) {
+    const current=load(wardrobeKey)
+    if(current!==wardrobeRaw) {
+      wardrobeRaw=current
+      wardrobe=readEquipment(wardrobeRaw)
+      applyEquipment(progress,wardrobe ?? {})
+      service.equipOwner(wardrobe ?? {})
+      renderPanel()
+      notify('Экипировка обновлена в другой вкладке')
+      return
+    }
+    const item=equipmentItem(id)
+    if(!wardrobe || !item || item.orders>wardrobeOrders()) return
+    const next:Loadout={...wardrobe}
+    if(next[item.slot]===id) delete next[item.slot]
+    else next[item.slot]=id
+    const serialized=JSON.stringify({version:1,equipped:next})
+    try { localStorage.setItem(wardrobeKey,serialized) } catch {
+      notify('Не удалось сохранить экипировку')
+      return
+    }
+    wardrobeRaw=serialized
+    wardrobe=next
+    applyEquipment(progress,next)
+    service.equipOwner(next)
+    renderPanel()
+    void audio.chime('perk')
+  }
 
   function syncCompletedBay() {
     try { recordBayCompletion(localStorage,sourceShiftKey,progress) } catch { /* Retry from the completed shift on launch. */ }
@@ -557,11 +597,29 @@ export function start() {
             <button id="buy-${id}" data-buy="${id}" class="buy" ${offer.affordable && !unpacking.has(id)?'':'disabled'}><span>${label}</span>${level===levelCap(progress)?icon('check'):`<span>${coin}<b class="offer-cost">${buyLabel(id,offer)}</b></span>`}</button></article>`
         }).join('')}</div>`
       syncDiagnostics()
+    } else if (panel==='equipment') {
+      get('panel-title').textContent = 'Экипировка'
+      const orders=wardrobeOrders()
+      get('panel-description').textContent = wardrobe ? `Открывается за заказы кампании · ${format(orders)}` : 'Сохранение экипировки недоступно'
+      body.innerHTML=Object.entries(slots).map(([slot,label])=>`
+        <section class="equipment-slot"><h3>${label}</h3>
+        ${equipmentCatalog.filter(item=>item.slot===slot).map(item=>{
+          const active=wardrobe?.[item.slot]===item.id
+          const unlocked=item.orders<=orders
+          const rarity=rarities[item.rarity]
+          const effect=item.bonus==='capacity'
+            ? '+1 порция за рейс, максимум 3'
+            : `${bonusLabels[item.bonus]} · +${Math.round(item.value*100)}%`
+          return `<article class="card equipment-card" style="--rarity:${rarity.color}"><div class="card-main">
+            <strong>${item.name}</strong><small class="equipment-rarity">${rarity.label}</small><small>${effect}</small></div>
+            <button id="equip-${item.id}" data-equip="${item.id}" class="buy" aria-label="${item.name} · ${active?'Снять':unlocked?'Надеть':item.orders+' заказов'}" ${unlocked && wardrobe?'':'disabled'}>${active?'Снять':unlocked?'Надеть':item.orders+' заказов'}</button>
+          </article>`
+        }).join('')}</section>`).join('')
     } else if (panel==='team') {
       get('panel-title').textContent = 'Команда'
       get('panel-description').textContent = 'Нанимайте сотрудников и приглашайте гостей'
       const icons = {chefs:'chef',cashiers:'cashier',traffic:'traffic',walking:'traffic',prep:'oven'} as const
-      body.innerHTML = `<div class="card-list team-list">${teamKeys.map(key=>{
+      body.innerHTML = `<button id="open-equipment" class="setting-row">${icon('star')} Экипировка владельца</button><div class="card-list team-list">${teamKeys.map(key=>{
         const item = team[key]
         const {cost,affordable}=teamOffer(progress,key)
         return `<article class="card team-card"><span class="tab-icon ${key==='chefs'?'green':key==='cashiers'?'pink':'gold'}">${icon(icons[key])}</span>
@@ -684,6 +742,8 @@ export function start() {
       window.setTimeout(()=>location.reload(),560)
       return
     }
+    if(button.id==='open-equipment') showPanel('equipment')
+    if(button.dataset.equip) changeEquipment(button.dataset.equip)
     if(button.id==='open-campaign') void showWorldMap()
     if(button.id==='skip-guide') {
       progress.tutorialSkipped=true

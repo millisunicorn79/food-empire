@@ -1,3 +1,4 @@
+import { equipmentBonuses } from './equipment.ts'
 import { bay } from './bay.ts'
 export const SAVE_KEY = 'food-empire.v3'
 export const PREVIOUS_KEY = 'food-empire.v2'
@@ -189,7 +190,7 @@ export function buyOwner(state:Progress,key:OwnerUpgrade) {
 }
 
 export const extraServiceOpen = (state:Progress) => Boolean(state.production && state.levels[0] && state.global>0)
-export const ownerTrayCapacity = (state:Progress) => state.production ? 1+state.owner.carry : 3
+export const ownerTrayCapacity = (state:Progress) => state.production ? Math.min(3,1+state.owner.carry+equipmentBonuses(state).capacity) : 3
 
 export const queueCapacity = (state:Progress) => state.journey ? Math.min(5,1+Number(!state.production && state.global>0)+(state.restaurant==='R02'?0:Math.floor((state.global+6)/10))+state.traffic) : 5
 export const stationCapacity = (state:Progress,id:Station) =>
@@ -244,11 +245,11 @@ export function stationStats(level:number,state?:Progress,id:Station=0) {
 }
 export const upgradeCost = (level:number) => Math.round(10*Math.pow(1+.077*(level-1),2.48))
 export const guestInterval = (state:Progress) => [7.6,6.1,4.7,3.55,2.5][state.traffic]*(state.restaurant==='R02'?(state.global>=9?.82:1):buffs(state.global).traffic)
-export const walkSpeed = (state:Progress,id?:Station) => 2.85*(1+state.walking*.12)*(state.restaurant==='R02'?(state.global>=7?1.16:1):buffs(state.global).walk)*(id===0?1+state.owner.pace*.2:1)
+export const walkSpeed = (state:Progress,id?:Station) => 2.85*(1+state.walking*.12)*(state.restaurant==='R02'?(state.global>=7?1.16:1):buffs(state.global).walk)*(id===0?(1+state.owner.pace*.2)*(1+equipmentBonuses(state).movement):1+equipmentBonuses(state).staff)
 export const registerTime = (cashiers:number) => Math.max(.22,.88/(1+cashiers*.62))
 export const preparationTime = (state:Progress, level:number, assistants:number, portions:number,id?:Station,product:Station=id ?? 0) =>
   stationStats(level,state,product).cook*(1+(portions-1)*.12/(id===0?1+state.owner.output*(2/3):1))/
-    ((1+assistants*.23)*(1+state.prep*.15)*(state.restaurant==='R02'?(state.global>=(product===1?4:3)?1.22:1)*(state.global>=10?1.15:1):buffs(state.global).cook)*(id===0?1+state.owner.bake*.22:1))
+    ((1+assistants*.23)*(1+state.prep*.15)*(state.restaurant==='R02'?(state.global>=(product===1?4:3)?1.22:1)*(state.global>=10?1.15:1):buffs(state.global).cook)*(id===0?(1+state.owner.bake*.22)*(1+equipmentBonuses(state).cooking):1+equipmentBonuses(state).staff))
 
 export function staffForStation(state:Progress,id:Station,type:'chefs'|'cashiers') {
   const active = stationIds.filter(station=>state.levels[station]>0)
@@ -330,12 +331,13 @@ export function assignOrder(state:Progress,station:Station,worker:number,portion
   return {id:state.nextTicket++,guestId,station,worker,extraService,side,sidePrice:side===undefined?undefined:unitPrice(state,state.levels[side],side),portions,price:unitPrice(state,state.levels[station],station),time,
     instant:random()<(state.restaurant==='R02'?0:perks.instant),perfect:random()<(state.restaurant==='R02'?0:perks.perfect),settled:false}
 }
-export function completeOrder(state:Progress,ticket:Ticket,worker:number,time:number) {
+export function completeOrder(state:Progress,ticket:Ticket,worker:number,time:number,owner=false) {
   if(ticket.settled || ticket.worker!==worker || ticket.id<=(ticket.extraService ? state.extraPaid : state.paid[ticket.station]) || time<ticket.time) return null
   ticket.settled=true
   if(ticket.extraService) state.extraPaid=ticket.id
   else state.paid[ticket.station]=ticket.id
-  const value = ((ticket.portions-Number(ticket.sidePrice!==undefined))*ticket.price+(ticket.sidePrice ?? 0))*(ticket.perfect?2:1)
+  const base = ((ticket.portions-Number(ticket.sidePrice!==undefined))*ticket.price+(ticket.sidePrice ?? 0))*(ticket.perfect?2:1)
+  const value = base+(owner?Math.round(base*equipmentBonuses(state).profit):0)
   const tip = time-ticket.time<=TIP_WINDOW ? Math.max(1,Math.floor(value*buffs(state.global).tip)) : 0
   const amount = value+tip
   state.coins = safeAdd(state.coins,amount)
