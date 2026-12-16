@@ -1,3 +1,5 @@
+import { applyMarketBoosts, buyMarketOffer, copyMarketBoosts, freshMarket, spendableCrystals } from './market.ts'
+import { marketMarkup } from './market-panel.ts'
 import { rewardMarkup } from './reward-panel.ts'
 import { openReward, rewardOffers } from './rewards.ts'
 import { restaurantCatalog } from './restaurant-catalog.ts'
@@ -55,6 +57,7 @@ let wardrobeRaw=load(wardrobeKey)
 let wardrobe=readInventory(wardrobeRaw,load(oldWardrobeKey))
 function activateWardrobe() {
   applyEquipment(progress,wardrobe?.equipped ?? {},wardrobe ? itemLevels(wardrobe) : {})
+  applyMarketBoosts(progress,wardrobe?.market ?? freshMarket())
 }
 activateWardrobe()
 const venue=mintBay?restaurants.R02:restaurants.R01
@@ -108,12 +111,18 @@ export function start() {
     document.querySelector<HTMLImageElement>('.brand img')!.src=foodIcon(0)
     document.querySelector('.progress-top strong')!.textContent='Мороженое и вафли'
     stage.setAttribute('aria-label','Трёхмерная Мятная бухта')
-    const gems=document.createElement('span')
-    gems.className='balance'
-    gems.textContent=`◆ ${campaign.crystals}`
-    gems.setAttribute('aria-label',`Кристаллы: ${campaign.crystals}`)
-    balance.after(gems)
   }
+  const gems=document.createElement('span')
+  gems.className='balance'
+  function updateCrystals() {
+    const earned=readCampaign(load(campaignKey(sourceShiftKey)))?.crystals ?? 0
+    const crystals=spendableCrystals(earned,wardrobe?.market ?? freshMarket())
+    gems.hidden=earned===0
+    gems.textContent=`◆ ${crystals}`
+    gems.setAttribute('aria-label',`Кристаллы: ${crystals}`)
+  }
+  updateCrystals()
+  balance.after(gems)
   if(extraServiceOpen(progress)) world.openExtraCounter()
 
   let quantity:Quantity = 1
@@ -121,7 +130,7 @@ export function start() {
   let mapOpen = false
   let mapLoading = false
   let time = 0
-  let panel: 'stations'|'team'|'settings'|'progress'|'offline'|'finale'|'opening'|'transition'|'equipment'|'rewards' = 'stations'
+  let panel: 'stations'|'team'|'settings'|'progress'|'offline'|'finale'|'opening'|'transition'|'equipment'|'rewards'|'market' = 'stations'
   let stageWidth = stage.clientWidth, stageHeight = stage.clientHeight
   const body = get('panel-body')
   const inventoryFilters:InventoryFilters={slot:'',rarity:'',sort:'name'}
@@ -338,22 +347,38 @@ export function start() {
     return rewardOffers(state.rewards,wardrobeOrders(),finished)
   }
 
-  function writeInventory(action:InventoryAction|'reward',id:string) {
+  function writeInventory(action:InventoryAction|'reward'|'market',id:string) {
     const current=load(wardrobeKey)
     if(current!==wardrobeRaw) {
       wardrobeRaw=current
       wardrobe=readInventory(wardrobeRaw,load(oldWardrobeKey))
       activateWardrobe()
       service.equipOwner(wardrobe?.equipped ?? {})
-      if((panel==='equipment' || panel==='rewards') && dialog.open) renderPanel()
+      if((panel==='equipment' || panel==='rewards' || panel==='market') && dialog.open) renderPanel()
       notify('Инвентарь обновлён в другой вкладке')
       return
     }
     if(!wardrobe || !slotIsCurrent()) return
-    const received=action==='reward' ? openReward(campaignRewards(wardrobe),id,wardrobe.rewards,Math.random) : null
-    const next=action==='reward'
-      ? received && grantRewardItem(wardrobe,received.item,received.ledger,wardrobeOrders())
-      : changeInventory(wardrobe,id,wardrobeOrders(),action)
+    const earned=readCampaign(load(campaignKey(sourceShiftKey)))?.crystals ?? 0
+    const purchase=action==='market' ? buyMarketOffer(wardrobe.market,id,earned,Date.now()) : null
+    if(action==='market' && !purchase) {
+      notify('Усилитель уже действует или кристаллов недостаточно')
+      return
+    }
+    const purchaseId=`market:${purchase?.next.purchased ?? 0}`
+    const received=action==='reward' ? openReward(campaignRewards(wardrobe),id,wardrobe.rewards,Math.random)
+      : purchase?.offer.chest ? openReward([{id:purchaseId,title:purchase.offer.name,chest:'rare'}],purchaseId,wardrobe.rewards,Math.random) : null
+    let next:Inventory|null
+    if(purchase) {
+      const prepared={...wardrobe,market:purchase.next}
+      const item=received?.item ?? purchase.offer.item
+      next=item ? grantRewardItem(prepared,item,received?.ledger ?? prepared.rewards,wardrobeOrders()) : prepared
+      if(purchase.offer.chest && !received) return
+    } else {
+      next=action==='reward'
+        ? received && grantRewardItem(wardrobe,received.item,received.ledger,wardrobeOrders())
+        : changeInventory(wardrobe,id,wardrobeOrders(),action as InventoryAction)
+    }
     if(!next) return
     const serialized=JSON.stringify(next)
     try { localStorage.setItem(wardrobeKey,serialized) } catch {
@@ -362,19 +387,21 @@ export function start() {
     }
     wardrobeRaw=serialized
     wardrobe=next
+    updateCrystals()
     tryOn=false
     activateWardrobe()
     service.equipOwner(next.equipped)
-    if((panel==='equipment' || panel==='rewards') && dialog.open) renderPanel()
+    if((panel==='equipment' || panel==='rewards' || panel==='market') && dialog.open) renderPanel()
     if(received && dialog.open && panel==='rewards' && motion===1) {
       get('reward-receipt').animate([
         {transform:'scale(.96)',opacity:.45},{transform:'scale(1.015)',opacity:1},{transform:'scale(1)',opacity:1},
       ],{duration:420,easing:'ease-out'})
     }
+    if(purchase) notify(received ? 'Сундук открыт. Награда в инвентаре' : 'Покупка сохранена')
     void audio.chime('perk')
   }
 
-  async function inventoryAction(action:InventoryAction|'reward',id:string) {
+  async function inventoryAction(action:InventoryAction|'reward'|'market',id:string) {
     if(navigator.locks) await navigator.locks.request(wardrobeKey,()=>writeInventory(action,id))
     else writeInventory(action,id)
   }
@@ -617,6 +644,7 @@ export function start() {
     preview.levels[id]=target
     if(progress.production) for(const slot of stationIds) if(preview.levels[slot] && (!mintBay || (id===1)===(slot===1))) preview.levels[slot]=target
     copyEquipment(progress,preview)
+    copyMarketBoosts(progress,preview)
     const pair = (current:string,after:string) => current===after?after:`${current} → ${after}`
     const seconds = (state:typeof progress, value:number) =>
       value ? statNumber.format(preparationTime(state,value,staffForStation(state,id,'chefs'),1,id)) : '—'
@@ -663,6 +691,11 @@ export function start() {
             <button id="buy-${id}" data-buy="${id}" class="buy" ${offer.affordable && !unpacking.has(id)?'':'disabled'}><span>${label}</span>${level===levelCap(progress)?icon('check'):`<span>${coin}<b class="offer-cost">${buyLabel(id,offer)}</b></span>`}</button></article>`
         }).join('')}</div>`
       syncDiagnostics()
+    } else if (panel==='market') {
+      get('panel-title').textContent = 'Магазин'
+      const earned=readCampaign(load(campaignKey(sourceShiftKey)))?.crystals ?? 0
+      get('panel-description').textContent = wardrobe ? `Кристаллы · ${spendableCrystals(earned,wardrobe.market)}` : 'Сохранение магазина недоступно'
+      body.innerHTML=wardrobe ? marketMarkup(wardrobe.market,earned,Date.now()) : ''
     } else if (panel==='rewards') {
       get('panel-title').textContent = 'Награды'
       get('panel-description').textContent = wardrobe ? 'Ежедневный подарок обновляется в полночь UTC' : 'Сохранение наград недоступно'
@@ -705,7 +738,7 @@ export function start() {
     } else if (panel==='progress') {
       get('panel-title').textContent = 'Развитие'
       get('panel-description').textContent = 'Станции и улучшения определяют прогресс заведения'
-      body.innerHTML = perkMarkup(progress,coin)+'<button id="open-rewards" class="setting-row">Подарки и сундуки</button><button id="open-campaign" class="setting-row">Карта мира</button>'
+      body.innerHTML = perkMarkup(progress,coin)+'<button id="open-rewards" class="setting-row">Подарки и сундуки</button><button id="open-market" class="setting-row">Магазин</button><button id="open-campaign" class="setting-row">Карта мира</button>'
     } else if (panel==='transition') {
       const offer=r01Transition(progress)
       get('panel-title').textContent='LEVEL UP'
@@ -818,6 +851,10 @@ export function start() {
       window.setTimeout(()=>location.reload(),560)
       return
     }
+    if(button.id==='open-market') showPanel('market')
+    if(button.dataset.market) {
+      void inventoryAction('market',button.dataset.market).catch(()=>notify('Не удалось сохранить покупку'))
+    }
     if(button.id==='open-rewards') showPanel('rewards')
     if(button.dataset.reward) {
       void inventoryAction('reward',button.dataset.reward).catch(()=>notify('Не удалось получить награду'))
@@ -929,7 +966,9 @@ export function start() {
       if(wasPanelOpen) dialog.close()
       mapOpen=true
       save()
-      openWorldMap(mapProgress(readCampaign(load(campaignKey(sourceShiftKey))),progress),transition=>{
+      const profile=readCampaign(load(campaignKey(sourceShiftKey)))
+      const visible=profile ? {...profile,crystals:spendableCrystals(profile.crystals,wardrobe?.market ?? freshMarket())} : null
+      openWorldMap(mapProgress(visible,progress),transition=>{
         previous=performance.now()
         mapOpen=false
         save()
@@ -964,7 +1003,7 @@ export function start() {
     if(document.documentElement.dataset.boot==='error') return
     let elapsed = Math.max(0,Math.min(1,(now-previous)/1000))
     previous = now
-    if(mapOpen || (dialog.open && (panel==='equipment' || panel==='rewards'))) {
+    if(mapOpen || (dialog.open && (panel==='equipment' || panel==='rewards' || panel==='market'))) {
       requestAnimationFrame(frame)
       return
     }

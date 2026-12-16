@@ -1,3 +1,4 @@
+import { boostMultiplier } from './market.ts'
 import { equipmentBonuses, equipmentOrderValue } from './equipment.ts'
 import { bay } from './bay.ts'
 export const SAVE_KEY = 'food-empire.v3'
@@ -22,7 +23,7 @@ export type Station = 0 | 1 | 2
 export const quantities = [1,5,10,25,'max'] as const
 export type Quantity = typeof quantities[number]
 export type TeamUpgrade = 'chefs' | 'cashiers' | 'traffic' | 'walking' | 'prep'
-export type IncomeEvent = [time: number, earned: number]
+export type IncomeEvent = [time: number, earned: number, nominal?: number]
 export type OfflineNotice = { coins: number; seconds: number }
 export const ownerUpgrades = {
   pace: { title: 'Скорость владельца', effect: '+20% к скорости ходьбы', costs: [12, 72, 280] },
@@ -108,9 +109,11 @@ export function readProgress(current:string|null, previous:string|null=null, leg
   const levels = saved?.levels as unknown[] | undefined
   const active = num(saved?.active)
   const income = Array.isArray(saved?.income) ? saved.income.flatMap((event:unknown):IncomeEvent[] => {
-    if(!Array.isArray(event) || event.length!==2) return []
+    if(!Array.isArray(event) || (event.length!==2 && event.length!==3)) return []
     const time = num(event[0]), coins = integer(event[1])
-    return time>=active-60 && time<=active && coins>0 ? [[time,coins]] : []
+    if(time<active-60 || time>active || coins<=0) return []
+    const nominal=event.length===3 ? integer(event[2],0,coins) : coins
+    return nominal===coins ? [[time,coins]] : [[time,coins,nominal]]
   }).slice(-300) : []
   const paid = Array.isArray(saved?.paid) ? saved.paid.map(n=>integer(n)) : []
   const notice = saved?.offlineNotice as Partial<OfflineNotice>|null
@@ -245,11 +248,11 @@ export function stationStats(level:number,state?:Progress,id:Station=0) {
 }
 export const upgradeCost = (level:number) => Math.round(10*Math.pow(1+.077*(level-1),2.48))
 export const guestInterval = (state:Progress) => [7.6,6.1,4.7,3.55,2.5][state.traffic]*(state.restaurant==='R02'?(state.global>=9?.82:1):buffs(state.global).traffic)
-export const walkSpeed = (state:Progress,id?:Station) => 2.85*(1+state.walking*.12)*(state.restaurant==='R02'?(state.global>=7?1.16:1):buffs(state.global).walk)*(id===0?(1+state.owner.pace*.2)*(1+equipmentBonuses(state).movement):1+equipmentBonuses(state).staff)
+export const walkSpeed = (state:Progress,id?:Station) => 2.85*(1+state.walking*.12)*(state.restaurant==='R02'?(state.global>=7?1.16:1):buffs(state.global).walk)*(id===0?(1+state.owner.pace*.2)*(1+equipmentBonuses(state).movement):(1+equipmentBonuses(state).staff)*boostMultiplier(state,'staff'))
 export const registerTime = (cashiers:number) => Math.max(.22,.88/(1+cashiers*.62))
 export const preparationTime = (state:Progress, level:number, assistants:number, portions:number,id?:Station,product:Station=id ?? 0) =>
   stationStats(level,state,product).cook*(1+(portions-1)*.12/(id===0?1+state.owner.output*(2/3):1))/
-    ((1+assistants*.23)*(1+state.prep*.15)*(state.restaurant==='R02'?(state.global>=(product===1?4:3)?1.22:1)*(state.global>=10?1.15:1):buffs(state.global).cook)*(id===0?(1+state.owner.bake*.22)*(1+equipmentBonuses(state).cooking):1+equipmentBonuses(state).staff))
+    ((1+assistants*.23)*(1+state.prep*.15)*(state.restaurant==='R02'?(state.global>=(product===1?4:3)?1.22:1)*(state.global>=10?1.15:1):buffs(state.global).cook)*(id===0?(1+state.owner.bake*.22)*(1+equipmentBonuses(state).cooking):1+equipmentBonuses(state).staff)*boostMultiplier(state,'cooking'))
 
 export function staffForStation(state:Progress,id:Station,type:'chefs'|'cashiers') {
   const active = stationIds.filter(station=>state.levels[station]>0)
@@ -339,18 +342,19 @@ export function completeOrder(state:Progress,ticket:Ticket,worker:number,time:nu
   const base = ((ticket.portions-Number(ticket.sidePrice!==undefined))*ticket.price+(ticket.sidePrice ?? 0))*(ticket.perfect?2:1)
   const value = equipmentOrderValue(state,base,owner)
   const tip = time-ticket.time<=TIP_WINDOW ? Math.max(1,Math.floor(value*buffs(state.global).tip)) : 0
-  const amount = value+tip
+  const nominal=value+tip
+  const amount=Math.floor(value*boostMultiplier(state,'profit'))+tip
   state.coins = safeAdd(state.coins,amount)
   state.sold = safeAdd(state.sold,ticket.portions)
   state.orders = safeAdd(state.orders,1)
   state.lifetime = safeAdd(state.lifetime,amount)
   state.tips = safeAdd(state.tips,tip)
   state.income = state.income.filter(([at])=>at>state.active-60)
-  state.income.push([state.active,amount])
+  state.income.push(amount===nominal ? [state.active,amount] : [state.active,amount,nominal])
   return {amount,tip,perfect:ticket.perfect}
 }
-export function incomePerMinute(state:Progress) {
-  const total = state.income.reduce((sum,[time,coins])=>sum+(time>state.active-60?coins:0),0)
+export function incomePerMinute(state:Progress,offline=false) {
+  const total = state.income.reduce((sum,[time,coins,nominal])=>sum+(time>state.active-60?(offline ? nominal ?? coins : coins):0),0)
   return total*60/Math.max(1,Math.min(60,state.active))
 }
 export function checkpoint(state:Progress,now:number) {
@@ -360,7 +364,7 @@ export function grantOffline(state:Progress,now:number) {
   const seconds = state.lastSeen>0?Math.min(OFFLINE_LIMIT,Math.max(0,Math.floor((now-state.lastSeen)/1000))):0
   checkpoint(state,now)
   if(seconds<OFFLINE_MIN) return null
-  const coins = Math.floor(incomePerMinute(state)*seconds/120)
+  const coins = Math.floor(incomePerMinute(state,true)*seconds/120)
   if(coins<=0) return null
   state.coins = safeAdd(state.coins,coins)
   state.offline = safeAdd(state.offline,coins)

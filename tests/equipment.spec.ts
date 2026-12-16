@@ -36,7 +36,7 @@ test('inventory migrates gear, previews and upgrades it, and persists the collec
   await page.locator('#inventory-try').click()
   await expect(page.locator('#inventory-try')).toHaveAttribute('aria-pressed','true')
   await page.locator('#inventory-equip').click()
-  await expect.poll(state).toMatchObject({version:3,equipped:{clothes:'harbor-jacket',head:'plum-beret'}})
+  await expect.poll(state).toMatchObject({version:4,equipped:{clothes:'harbor-jacket',head:'plum-beret'}})
   await page.locator('#inventory-rarity').selectOption('')
   await page.locator('#inventory-slot').selectOption('head')
   await choose('linen-cap')

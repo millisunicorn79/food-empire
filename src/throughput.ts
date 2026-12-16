@@ -1,3 +1,4 @@
+import { boostMultiplier, copyMarketBoosts } from './market.ts'
 import { copyEquipment, equipmentBonuses, equipmentOrderValue, QUICK_COOK_FACTOR, EQUIPMENT_EFFICIENCY_CAP } from './equipment.ts'
 import { buffs, guestInterval, ownerTrayCapacity, portionOdds, preparationTime, registerDuration, staffForStation, unitPrice, walkSpeed, TIP_WINDOW, type Progress, type Station } from './economy.ts'
 import { SERVICE_Z, WORK_Z } from './routes.ts'
@@ -20,6 +21,7 @@ export function budgetedTrayCapacity(state:Progress,id:Station,level:number,port
   const bareCapacity=1+state.owner.carry
   if(capacity===bareCapacity) return capacity
   const bare={...state}
+  copyMarketBoosts(state,bare)
   const baseline=cycleWithCapacity(bare,id,level,portions,instant,false,bareCapacity,true)
   // Use the fastest equipped bake and include the revenue bonus in the same budget.
   const fastest=cycleWithCapacity(state,id,level,portions,instant,buffs.quick>0,capacity,true)
@@ -53,7 +55,7 @@ function projectedStation(preview:Progress,id:Station,level:number) {
       seconds+=cycle*weight
       const withTip = (base:number) => {
         const amount=equipmentOrderValue(preview,base,id===0)
-        return amount+(cycle<=TIP_WINDOW?Math.max(1,Math.floor(amount*perks.tip)):0)
+        return Math.floor(amount*boostMultiplier(preview,'profit'))+(cycle<=TIP_WINDOW?Math.max(1,Math.floor(amount*perks.tip)):0)
       }
       revenue+=(withTip((i+1)*price)*(1-perfect)+withTip((i+1)*price*2)*perfect)*weight
     }
@@ -73,5 +75,7 @@ export function stationProjection(state:Progress,id:Station,level=state.levels[i
   }
   const equipped={...bare}
   copyEquipment(state,equipped)
+  copyMarketBoosts(state,bare)
+  copyMarketBoosts(state,equipped)
   return Math.min(projectedStation(equipped,id,level),projectedStation(bare,id,level)*EQUIPMENT_EFFICIENCY_CAP)
 }

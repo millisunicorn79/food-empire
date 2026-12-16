@@ -1,10 +1,11 @@
+import { freshMarket, readMarket, type MarketState } from './market.ts'
 import { emptyRewardLedger, readRewardLedger, type RewardLedger } from './rewards.ts'
 import { equipmentCatalog, equipmentItem, readEquipment, type Loadout } from './equipment.ts'
 
 export const inventoryKey=(shiftKey:string)=>shiftKey+'.inventory.v2'
 export const MAX_ITEM_LEVEL=3
 type ItemRecord={ level:number; spent:number; merged:number; gifted?:number; inherited?:true }
-export type Inventory={version:3; equipped:Loadout; highOrderMark:number; rewards:RewardLedger; items:Partial<Record<string,ItemRecord>>}
+export type Inventory={version:4; market:MarketState; equipped:Loadout; highOrderMark:number; rewards:RewardLedger; items:Partial<Record<string,ItemRecord>>}
 const startingRecord:Readonly<ItemRecord>=Object.freeze({level:1,spent:0,merged:0})
 const recordFor=(state:Inventory,id:string)=>state.items[id] ?? startingRecord
 const count=(n:unknown):n is number=>typeof n==='number' && Number.isSafeInteger(n) && n>=0
@@ -15,14 +16,15 @@ export function readInventory(raw:string|null,legacy:string|null):Inventory|null
     if(!equipped) return null
     const items:Inventory['items']={}
     for(const id of Object.values(equipped)) items[id]={...startingRecord,inherited:true}
-    return {version:3,equipped,highOrderMark:0,items,rewards:emptyRewardLedger()}
+    return {version:4,equipped,highOrderMark:0,items,rewards:emptyRewardLedger(),market:freshMarket()}
   }
   try {
     const save=JSON.parse(raw)
-    if(![2,3].includes(save?.version) || !count(save.highOrderMark) || !save.items ||
+    if(![2,3,4].includes(save?.version) || !count(save.highOrderMark) || !save.items ||
        typeof save.items!=='object' || Array.isArray(save.items)) return null
     const rewards=readRewardLedger(save.rewards)
-    if(!rewards) return null
+    const market=readMarket(save.market)
+    if(!rewards || !market) return null
     const equipped=readEquipment(JSON.stringify({version:1,equipped:save.equipped}))
     if(!equipped) return null
     const items:Inventory['items']={}
@@ -33,7 +35,7 @@ export function readInventory(raw:string|null,legacy:string|null):Inventory|null
          !count(row.spent) || !count(row.merged) || (row.gifted!==undefined && !count(row.gifted))) return null
       items[id]={level:row.level,spent:row.spent,merged:row.merged,gifted:row.gifted ?? 0,...(row.inherited===true?{inherited:true as const}:{})}
     }
-    return {version:3,equipped,highOrderMark:save.highOrderMark,items,rewards}
+    return {version:4,equipped,highOrderMark:save.highOrderMark,items,rewards,market}
   } catch { return null }
 }
 
