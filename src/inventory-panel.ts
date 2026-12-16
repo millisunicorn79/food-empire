@@ -21,6 +21,7 @@ export function inventoryMarkup(state:Inventory,orders:number,filters:InventoryF
   const levels=itemLevels(state)
   results.sort((a,b)=>{
     if(filters.sort==='rarity') return rarityOrder.indexOf(b.rarity)-rarityOrder.indexOf(a.rarity)
+    if(filters.sort==='slot') return labelSort.compare(slots[a.slot],slots[b.slot]) || labelSort.compare(a.name,b.name)
     if(filters.sort==='level') return levels[b.id]-levels[a.id]
     return labelSort.compare(a.name,b.name)
   })
@@ -38,7 +39,7 @@ export function inventoryMarkup(state:Inventory,orders:number,filters:InventoryF
     <div class="inventory-filters">
       <label>Слот <select id="inventory-slot">${options({'':'Все',...slots},filters.slot)}</select></label>
       <label>Редкость <select id="inventory-rarity">${options({'':'Все',...Object.fromEntries(Object.entries(rarities).map(([id,r])=>[id,r.label]))},filters.rarity)}</select></label>
-      <label>Порядок <select id="inventory-sort">${options({name:'По названию',rarity:'По редкости',level:'По уровню'},filters.sort)}</select></label>
+      <label>Порядок <select id="inventory-sort">${options({name:'По названию',rarity:'По редкости',slot:'По слоту',level:'По уровню'},filters.sort)}</select></label>
     </div>
     <p>Один дубликат за каждые восемь оплаченных заказов после открытия предмета.</p>
     <div class="inventory-list">${results.length ? results.map(item=>{

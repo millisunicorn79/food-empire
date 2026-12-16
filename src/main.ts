@@ -1,5 +1,8 @@
+import { rewardMarkup } from './reward-panel.ts'
+import { openReward, rewardOffers } from './rewards.ts'
+import { restaurantCatalog } from './restaurant-catalog.ts'
 import { applyEquipment, bonusLabels, copyEquipment, equipmentBonuses, equipmentKey } from './equipment.ts'
-import { changeInventory, inventoryKey, readInventory, type InventoryAction } from './inventory.ts'
+import { changeInventory, grantRewardItem, inventoryKey, readInventory, type Inventory, type InventoryAction } from './inventory.ts'
 import { inventoryMarkup, itemLevels, tentativeLoadout, type InventoryFilters } from './inventory-panel.ts'
 import { createOwnerPreview } from './owner-preview.ts'
 import { mapProgress } from './world-map-model.ts'
@@ -118,7 +121,7 @@ export function start() {
   let mapOpen = false
   let mapLoading = false
   let time = 0
-  let panel: 'stations'|'team'|'settings'|'progress'|'offline'|'finale'|'opening'|'transition'|'equipment' = 'stations'
+  let panel: 'stations'|'team'|'settings'|'progress'|'offline'|'finale'|'opening'|'transition'|'equipment'|'rewards' = 'stations'
   let stageWidth = stage.clientWidth, stageHeight = stage.clientHeight
   const body = get('panel-body')
   const inventoryFilters:InventoryFilters={slot:'',rarity:'',sort:'name'}
@@ -329,19 +332,28 @@ export function start() {
     }
   }
 
-  function writeInventory(action:InventoryAction,id:string) {
+  function campaignRewards(state:Inventory) {
+    const activeMap=mapProgress(readCampaign(load(campaignKey(sourceShiftKey))),progress)
+    const finished=restaurantCatalog.filter(restaurant=>activeMap.venue(restaurant.id).status==='COMPLETED').map(restaurant=>restaurant.id)
+    return rewardOffers(state.rewards,wardrobeOrders(),finished)
+  }
+
+  function writeInventory(action:InventoryAction|'reward',id:string) {
     const current=load(wardrobeKey)
     if(current!==wardrobeRaw) {
       wardrobeRaw=current
       wardrobe=readInventory(wardrobeRaw,load(oldWardrobeKey))
       activateWardrobe()
       service.equipOwner(wardrobe?.equipped ?? {})
-      if(panel==='equipment' && dialog.open) renderPanel()
+      if((panel==='equipment' || panel==='rewards') && dialog.open) renderPanel()
       notify('Инвентарь обновлён в другой вкладке')
       return
     }
     if(!wardrobe || !slotIsCurrent()) return
-    const next=changeInventory(wardrobe,id,wardrobeOrders(),action)
+    const received=action==='reward' ? openReward(campaignRewards(wardrobe),id,wardrobe.rewards,Math.random) : null
+    const next=action==='reward'
+      ? received && grantRewardItem(wardrobe,received.item,received.ledger,wardrobeOrders())
+      : changeInventory(wardrobe,id,wardrobeOrders(),action)
     if(!next) return
     const serialized=JSON.stringify(next)
     try { localStorage.setItem(wardrobeKey,serialized) } catch {
@@ -353,11 +365,16 @@ export function start() {
     tryOn=false
     activateWardrobe()
     service.equipOwner(next.equipped)
-    if(panel==='equipment' && dialog.open) renderPanel()
+    if((panel==='equipment' || panel==='rewards') && dialog.open) renderPanel()
+    if(received && dialog.open && panel==='rewards' && motion===1) {
+      get('reward-receipt').animate([
+        {transform:'scale(.96)',opacity:.45},{transform:'scale(1.015)',opacity:1},{transform:'scale(1)',opacity:1},
+      ],{duration:420,easing:'ease-out'})
+    }
     void audio.chime('perk')
   }
 
-  async function inventoryAction(action:InventoryAction,id:string) {
+  async function inventoryAction(action:InventoryAction|'reward',id:string) {
     if(navigator.locks) await navigator.locks.request(wardrobeKey,()=>writeInventory(action,id))
     else writeInventory(action,id)
   }
@@ -646,6 +663,10 @@ export function start() {
             <button id="buy-${id}" data-buy="${id}" class="buy" ${offer.affordable && !unpacking.has(id)?'':'disabled'}><span>${label}</span>${level===levelCap(progress)?icon('check'):`<span>${coin}<b class="offer-cost">${buyLabel(id,offer)}</b></span>`}</button></article>`
         }).join('')}</div>`
       syncDiagnostics()
+    } else if (panel==='rewards') {
+      get('panel-title').textContent = 'Награды'
+      get('panel-description').textContent = wardrobe ? 'Ежедневный подарок обновляется в полночь UTC' : 'Сохранение наград недоступно'
+      body.innerHTML=wardrobe ? rewardMarkup(wardrobe,campaignRewards(wardrobe),wardrobeOrders()) : ''
     } else if (panel==='equipment') {
       get('panel-title').textContent = 'Инвентарь'
       const orders=wardrobeOrders()
@@ -684,7 +705,7 @@ export function start() {
     } else if (panel==='progress') {
       get('panel-title').textContent = 'Развитие'
       get('panel-description').textContent = 'Станции и улучшения определяют прогресс заведения'
-      body.innerHTML = perkMarkup(progress,coin)+'<button id="open-campaign" class="setting-row">Карта мира</button>'
+      body.innerHTML = perkMarkup(progress,coin)+'<button id="open-rewards" class="setting-row">Подарки и сундуки</button><button id="open-campaign" class="setting-row">Карта мира</button>'
     } else if (panel==='transition') {
       const offer=r01Transition(progress)
       get('panel-title').textContent='LEVEL UP'
@@ -796,6 +817,10 @@ export function start() {
       document.getElementById('game')!.classList.add('venue-leaving')
       window.setTimeout(()=>location.reload(),560)
       return
+    }
+    if(button.id==='open-rewards') showPanel('rewards')
+    if(button.dataset.reward) {
+      void inventoryAction('reward',button.dataset.reward).catch(()=>notify('Не удалось получить награду'))
     }
     if(button.id==='open-equipment') showPanel('equipment')
     if(button.dataset.item) {
@@ -939,7 +964,7 @@ export function start() {
     if(document.documentElement.dataset.boot==='error') return
     let elapsed = Math.max(0,Math.min(1,(now-previous)/1000))
     previous = now
-    if(mapOpen || (dialog.open && panel==='equipment')) {
+    if(mapOpen || (dialog.open && (panel==='equipment' || panel==='rewards'))) {
       requestAnimationFrame(frame)
       return
     }
