@@ -1,4 +1,4 @@
-import { equipmentBonuses } from './equipment.ts'
+import { equipmentBonuses, equipmentOrderValue } from './equipment.ts'
 import { bay } from './bay.ts'
 export const SAVE_KEY = 'food-empire.v3'
 export const PREVIOUS_KEY = 'food-empire.v2'
@@ -337,7 +337,7 @@ export function completeOrder(state:Progress,ticket:Ticket,worker:number,time:nu
   if(ticket.extraService) state.extraPaid=ticket.id
   else state.paid[ticket.station]=ticket.id
   const base = ((ticket.portions-Number(ticket.sidePrice!==undefined))*ticket.price+(ticket.sidePrice ?? 0))*(ticket.perfect?2:1)
-  const value = base+(owner?Math.round(base*equipmentBonuses(state).profit):0)
+  const value = equipmentOrderValue(state,base,owner)
   const tip = time-ticket.time<=TIP_WINDOW ? Math.max(1,Math.floor(value*buffs(state.global).tip)) : 0
   const amount = value+tip
   state.coins = safeAdd(state.coins,amount)

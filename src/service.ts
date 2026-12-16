@@ -1,8 +1,9 @@
+import { budgetedTrayCapacity } from './throughput.ts'
 import { equipmentItem, quickPreparation, type Loadout } from './equipment.ts'
 import { bay } from './bay.ts'
 import { bayPortion } from './bay-models.ts'
 import * as T from 'three'
-import { assignOrder, buffs, completeOrder, extraServiceOpen, guestInterval, ownerTrayCapacity, portionsFor, preparationTime, registerDuration, stationCapacity, stationIds, staffForStation, stations, walkSpeed, type Progress, type Station, type Ticket } from './economy.ts'
+import { assignOrder, buffs, completeOrder, extraServiceOpen, guestInterval, portionsFor, preparationTime, registerDuration, stationCapacity, stationIds, staffForStation, stations, walkSpeed, type Progress, type Station, type Ticket } from './economy.ts'
 import { bakedDonut, batchRigid, box, cylinder, group } from './models.ts'
 import { ownerWardrobe, person, pose, VISITOR_VARIANTS, type Person, type Pose } from './characters.ts'
 import { productionStep, recipes, StationReservations, type WorkPhase } from './production.ts'
@@ -20,6 +21,10 @@ const STREET_EDGE = 8.5
 const BUBBLE_HEIGHT = 1.76
 const CELEBRATION_TIME = .36
 const PAYMENT_TIME = .12
+function equipmentRoll(ticket:number,operation:number) {
+  const mixed=Math.imul(ticket+operation*65537,0x9e3779b1)
+  return ((mixed^mixed>>>16)>>>0)/4294967296
+}
 type Guest = {
   model: Person; bubble: HTMLDivElement; count: HTMLElement; gifts: Map<number,T.Group>; gift?: T.Group; coin: T.Mesh; celebrateUntil: number; id: number; style: number
   portions: number; mixed:boolean; active: boolean; turning: boolean; phase: number; approaching:boolean; beyondGate:boolean; exitCrossing:boolean; street:boolean; pace:number
@@ -630,8 +635,8 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
             ? preparationTime(progress,progress.levels[side],0,1,job.extra.actor===operators[0]?0:undefined,side):0
           const ownerAssist=lane.assistant?.model===lanes[0].worker
           const duration=Math.max(
-            quickPreparation(progress,bake,effortId===0,Math.random),
-            quickPreparation(progress,sideBake,ownerAssist && sideBake>0,Math.random),
+            quickPreparation(progress,bake,effortId===0,()=>equipmentRoll(lane.ticket!.id,0)),
+            quickPreparation(progress,sideBake,ownerAssist && sideBake>0,()=>equipmentRoll(lane.ticket!.id,1)),
           )
           setStep(lane,'cook',lane.ticket?.instant ? .08 : duration)
         }
@@ -656,7 +661,8 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
               treat.children[1].visible=lane.ticket?.side!==undefined
             }
           }
-          const capacity=effortId===0 ? ownerTrayCapacity(progress):3
+          const capacity=lane.sideStage || effortId!==0 ? 3 :
+            budgetedTrayCapacity(progress,id,progress.levels[id],primary,Boolean(lane.ticket?.instant))
           lane.batch=Math.min(primary,capacity)
           lane.treats.forEach((treat,i) => { treat.visible = i<lane.batch })
           updateBuffer(lane,jobFor(lane),primary-lane.batch)
@@ -680,11 +686,13 @@ export function createService(scene:T.Scene, overlay:HTMLElement, progress:Progr
         if(moveBetweenRooms(worker,work,dt,'run',pace*1.18)) {
           if(lane.sideStage) {
             const side=lane.ticket!.side!
-            setStep(lane,'cook',quickPreparation(progress,preparationTime(progress,progress.levels[side],0,1,effortId,side),effortId===0,Math.random))
+            setStep(lane,'cook',quickPreparation(progress,preparationTime(progress,progress.levels[side],0,1,effortId,side),effortId===0,()=>equipmentRoll(lane.ticket!.id,2)))
             break
           }
           const remaining=lane.ticket!.portions-Number(!!lane.assistant)-lane.transferred
-          lane.batch=Math.min(remaining,ownerTrayCapacity(progress))
+          const primary=lane.ticket!.portions-Number(!!lane.assistant)
+          const capacity=effortId===0 ? budgetedTrayCapacity(progress,id,progress.levels[id],primary,lane.ticket!.instant) : 3
+          lane.batch=Math.min(remaining,capacity)
           lane.treats.forEach((treat,i)=>{treat.visible=i<lane.batch})
           lane.tray.visible=true
           updateBuffer(lane,job,remaining-lane.batch)

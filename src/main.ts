@@ -1,4 +1,4 @@
-import { applyEquipment, bonusLabels, equipmentCatalog, equipmentItem, equipmentKey, rarities, readEquipment, slots, type Loadout } from './equipment.ts'
+import { copyEquipment, applyEquipment, bonusLabels, equipmentCatalog, equipmentItem, equipmentKey, rarities, readEquipment, slots, type Loadout } from './equipment.ts'
 import { mapProgress } from './world-map-model.ts'
 import { bay } from './bay.ts'
 import { bayShiftKey, campaignKey, readCampaign, recordBayCompletion, recoverTransition, restaurants, r01Transition, transitionR01 } from './campaign.ts'
@@ -550,7 +550,8 @@ export function start() {
     const target=offer.target
     const preview: ReturnType<typeof readProgress>={...progress,levels:[...progress.levels]}
     preview.levels[id]=target
-    if(progress.production) for(const slot of stationIds) if(preview.levels[slot]) preview.levels[slot]=target
+    if(progress.production) for(const slot of stationIds) if(preview.levels[slot] && (!mintBay || (id===1)===(slot===1))) preview.levels[slot]=target
+    copyEquipment(progress,preview)
     const pair = (current:string,after:string) => current===after?after:`${current} → ${after}`
     const seconds = (state:typeof progress, value:number) =>
       value ? statNumber.format(preparationTime(state,value,staffForStation(state,id,'chefs'),1,id)) : '—'
@@ -608,7 +609,7 @@ export function start() {
           const unlocked=item.orders<=orders
           const rarity=rarities[item.rarity]
           const effect=item.bonus==='capacity'
-            ? '+1 порция за рейс, максимум 3'
+            ? '+1 порция за рейс в пределах темпа кухни, максимум 3'
             : `${bonusLabels[item.bonus]} · +${Math.round(item.value*100)}%`
           return `<article class="card equipment-card" style="--rarity:${rarity.color}"><div class="card-main">
             <strong>${item.name}</strong><small class="equipment-rarity">${rarity.label}</small><small>${effect}</small></div>

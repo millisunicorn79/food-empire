@@ -57,10 +57,25 @@ export function applyEquipment(shift:object,loadout:Loadout) {
     const item=equipmentItem(id)
     if(item?.slot===slot) effects[item.bonus]+=item.value
   }
+  effects.movement=Math.min(effects.movement,.20)
+  effects.cooking=Math.min(effects.cooking,.25)
+  effects.staff=Math.min(effects.staff,.20)
+  effects.profit=Math.min(effects.profit,.15)
   applied.set(shift,effects)
 }
 
 export function quickPreparation(shift:object, duration:number, owner:boolean, random:()=>number) {
   const chance=owner ? equipmentBonuses(shift).quick : 0
-  return chance>0 && random()<chance ? duration*.8 : duration
+  return chance>0 && random()<chance ? duration*QUICK_COOK_FACTOR : duration
+}
+
+export function copyEquipment(from:object,to:object) {
+  applied.set(to,equipmentBonuses(from))
+}
+
+export const QUICK_COOK_FACTOR = .8
+export const EQUIPMENT_EFFICIENCY_CAP = 1.35
+
+export function equipmentOrderValue(shift:object,base:number,owner:boolean) {
+  return base+(owner?Math.floor(base*equipmentBonuses(shift).profit):0)
 }

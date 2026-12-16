@@ -13,6 +13,11 @@ function testNode() {
 }
 globalThis.document={createElement:testNode}
 const cases = {
+  'R01 entry':{ levels:[1,0,0], traffic:0 },
+  'R01 solo rush':{ levels:[25,25,25], traffic:4, global:1, owner:{pace:2,bake:2} },
+  'R02 entry':{ levels:[1,0,0], restaurant:'R02', traffic:0 },
+  'R02 solo rush':{ levels:[50,50,50], restaurant:'R02', traffic:4, owner:{pace:2,bake:2} },
+  'R02 maximum':{ levels:[50,50,50], restaurant:'R02', traffic:4, global:10, chefs:4, cashiers:4, walking:4, prep:4, owner:{carry:2,pace:2,bake:2} },
   'R01 solo':{ levels:[16,0,0], traffic:2 },
   'R01 team':{ levels:[25,25,25], traffic:2, global:4, chefs:2 },
   'R02 team':{ levels:[25,25,25], restaurant:'R02', traffic:2, global:6, chefs:2 },

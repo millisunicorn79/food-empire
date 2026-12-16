@@ -191,7 +191,15 @@ function buildRig(index:number, role:Role) {
   rounded(torso,top,0,.555,0,.368,.29,.293)
   oval(torso,skin,0,.905,0,.095,.103,.086)
   if(role==='guest') wardrobe(torso,outfit,trousers)
-  else uniform(torso,face,role)
+  else if(role==='owner') {
+    const apron=group(torso)
+    const cap=group(face)
+    apron.name='owner-base-clothes'
+    cap.name='owner-base-head'
+    uniform(apron,cap,role)
+    batchRigid(apron,false,true)
+    batchRigid(cap,false,true)
+  } else uniform(torso,face,role)
 
   for(const side of [-1,1]) {
     const arm = group(body,side*.202,.795,0)
@@ -202,7 +210,11 @@ function buildRig(index:number, role:Role) {
     group(arm,0,-.305,.066)
     const leg = group(body,side*.103,.454,0)
     oval(leg,trousers,0,-.155,0,.091,.221,.093)
-    oval(leg,role==='guest'?cream:0x50516a,0,-.386,.055,.104,.068,.149)
+    if(role==='owner') {
+      const shoe=group(leg)
+      shoe.name='owner-base-shoes'
+      oval(shoe,0x50516a,0,-.386,.055,.104,.068,.149)
+    } else oval(leg,role==='guest'?cream:0x50516a,0,-.386,.055,.104,.068,.149)
     batchRigid(leg,false,true)
   }
   batchRigid(torso,false,true)
@@ -223,6 +235,7 @@ export function person(scene:T.Scene, index:number, role:Role='guest') {
     templates.set(key,template)
   }
   const root = template.clone()
+  if(role==='owner') root.name='restaurant-owner'
   scene.add(root)
   const body = root.children[0] as T.Group
   const [head,,leftArm,leftLeg,rightArm,rightLeg] = body.children as T.Group[]
@@ -283,7 +296,12 @@ export function pose(p:Person,time:number,mode:Pose,motion:number,dt:number,dist
 // Gear attaches to the cloned owner rig. The shared templates retain their original meshes.
 export function ownerWardrobe(owner:Person) {
   const pieces=new Map<string,T.Group[]>()
+  const replaced=Object.entries({head:[owner.head],clothes:[owner.body],shoes:owner.legs})
+    .flatMap(([slot,anchors])=>anchors.map(anchor=>({
+      slot:slot as 'head'|'clothes'|'shoes', model:anchor.getObjectByName('owner-base-'+slot),
+    })))
   return (loadout:Loadout) => {
+    for(const {slot,model} of replaced) if(model) model.visible=!equipmentItem(loadout[slot])
     for(const models of pieces.values()) for(const model of models) model.visible=false
     for(const id of Object.values(loadout)) {
       const item=equipmentItem(id)
@@ -310,7 +328,7 @@ export function ownerWardrobe(owner:Person) {
             return shoe
           })
         } else {
-          const badge=group(owner.body,-.128,.80,.233)
+          const badge=group(owner.body,-.074,.777,.252)
           oval(badge,color,0,0,0,.061,.061,.024)
           rounded(badge,cream,0,0,.019,.053,.017,.015)
           models=[badge]

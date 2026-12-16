@@ -46,5 +46,16 @@ test('only an order served by the owner gets the equipment payout, once',()=>{
   const base=run({},true)
   const gear={clothes:'mint-apron',tool:'amber-tray'}
   assert.equal(run(gear,false),base)
-  assert.equal(run(gear,true),base+Math.round(base*(.03+.07)))
+  assert.equal(run(gear,true),base+Math.floor(base*(.03+.07)))
+})
+
+test('upgrade projections keep the loadout and leave both base and sibling levels intact',async()=>{
+  const { stationProjection }=await import('../src/throughput.ts')
+  const state=readProgress(JSON.stringify({production:'shared-v1',levels:[16,16,16],traffic:4}),null,null,true)
+  const before=stationProjection(state,0,20)
+  applyEquipment(state,{clothes:'mint-apron',tool:'amber-tray',shoes:'bay-shoes'})
+  const forecast=stationProjection(state,0,20)
+  assert.ok(forecast>before)
+  assert.ok(forecast<=before*1.35)
+  assert.deepEqual(state.levels,[16,16,16])
 })
