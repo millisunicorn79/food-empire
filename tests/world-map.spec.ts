@@ -37,6 +37,7 @@ test('map shows six worlds, all planned venues, crystals and a safe return',asyn
   await map.getByRole('button',{name:'Закрыть карточку'}).click()
   await map.locator('[data-venue-id="R03"]').click()
   await expect(map.locator('.map-details')).toContainText('Появится в следующих обновлениях')
+  await expect(map.locator('.map-details')).toContainText('Охлаждение партии, выбор сиропа')
   await expect(map.locator('.map-details').getByRole('button')).toHaveCount(1)
   await page.screenshot({path:info.outputPath('r03.png'),scale:'css',animations:'disabled'})
   await map.getByRole('button',{name:'Увеличить карту'}).click()

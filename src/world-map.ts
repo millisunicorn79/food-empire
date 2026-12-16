@@ -149,7 +149,7 @@ export function openWorldMap(progress:MapProgress, onClose:(transition:boolean)=
         <div class="map-overline">${entry.id} · ${worldName(entry.world)}</div>
         <h3 tabindex="-1">${entry.name}</h3>
         <div class="map-venue-status">${statusNames[info.status]}${info.development==='PLANNED'?' · Запланирован':''}</div>
-        <p>${entry.menu} · ${entry.service}</p><p>${condition}</p>
+        <p>${entry.menu} · ${entry.service}</p>${entry.process?`<p>${entry.process}</p>`:''}<p>${condition}</p>
         ${metrics?`<p>${metrics}</p>`:''}${info.active && info.status!=='COMPLETED'?`<p>Прогресс смены · ${info.progress}%</p>`:''}${reward?`<p class="map-reward">${reward}</p>`:''}
         ${info.active?'<button type="button" class="map-control map-return" data-action="close">Продолжить</button>':
           info.canTransition?'<button type="button" class="map-control map-return" data-action="transition">Условия LEVEL UP</button>':''}

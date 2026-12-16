@@ -1,7 +1,9 @@
+import { berryLighthouse } from './beverage-line.ts'
+
 export const restaurantCatalog = [
   {id:'R01',world:1,service:'прилавок',name:'Сладкий причал',menu:'пончики с тремя глазурями',nodes:3},
   {id:'R02',world:1,service:'прилавок',name:'Мятная бухта',menu:'мороженое и вафельные рожки',nodes:3},
-  {id:'R03',world:1,service:'прилавок',name:'Ягодный маяк',menu:'лимонады и ягодные морсы',nodes:3},
+  {id:'R03',world:1,service:'прилавок',name:'Ягодный маяк',menu:'лимонады и ягодные морсы',nodes:3,process:berryLighthouse.description},
   {id:'R04',world:1,service:'прилавок',name:'Тёплый настил',menu:'бельгийские вафли',nodes:3},
   {id:'R05',world:1,service:'прилавок',name:'Залив тостов',menu:'горячие тосты и крем-суп',nodes:4},
   {id:'R06',world:1,service:'столики',name:'Дворик ракушек',menu:'крабовые булочки и гарниры',nodes:4},

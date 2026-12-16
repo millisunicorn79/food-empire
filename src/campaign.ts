@@ -13,7 +13,9 @@ export type Campaign = {
   rewards:Reward[]; crystals:number; settings:{sound:boolean}
 }
 export const campaignKey = (shiftKey:string) => shiftKey+'.campaign.v1'
-export const bayShiftKey = (shiftKey:string) => shiftKey+'.r02.v1'
+export const restaurantShiftKey = (shiftKey:string,restaurant:RestaurantId) =>
+  restaurant==='R01' ? shiftKey : `${shiftKey}.${restaurant.toLowerCase()}.v1`
+export const bayShiftKey = (shiftKey:string) => restaurantShiftKey(shiftKey,'R02')
 export const newCampaign = (sound:boolean):Campaign => ({
   version:1,current:'R01',world:1,unlocked:['R01'],completed:[],rewards:[],crystals:0,settings:{sound},
 })
@@ -43,7 +45,7 @@ export function r01Transition(shift:Progress) {
   return {checks,visible,ready:visible && checks.every(check=>check.met),percent:restaurantProgress(shift),fee,crystals,reward}
 }
 export const transitionKey = (shiftKey:string) => shiftKey+'.transition.v1'
-type Transition = { campaign:Campaign; source:string; balance:string }
+type Transition = { from?:RestaurantId; campaign:Campaign; source:string; balance:string }
 
 export function transitionR01(storage:Storage,shiftKey:string,expected:string) {
   const raw=storage.getItem(shiftKey)
@@ -59,7 +61,7 @@ export function transitionR01(storage:Storage,shiftKey:string,expected:string) {
     crystals:current.crystals+offer.crystals,settings:{sound:shift.sound}}
   const balance=JSON.stringify({...shift,coins:shift.coins-offer.fee+amount,rewardClaimed:true,finaleSeen:true})
   // The journal is the commit point. Replaying a write sets fixed balances and reward IDs.
-  storage.setItem(transitionKey(shiftKey),JSON.stringify({campaign,source:raw,balance} satisfies Transition))
+  storage.setItem(transitionKey(shiftKey),JSON.stringify({from:'R01',campaign,source:raw,balance} satisfies Transition))
   recoverTransition(storage,shiftKey)
   return true
 }
@@ -68,13 +70,19 @@ export function recoverTransition(storage:Storage,shiftKey:string) {
   const key=transitionKey(shiftKey)
   const raw=storage.getItem(key)
   if(!raw) return
-  const record=JSON.parse(raw) as Transition
-  if(!readCampaign(JSON.stringify(record.campaign)) || typeof record.source!=='string' || typeof record.balance!=='string') return
-  // Revisions newer than the journal may contain later campaign progress.
+  let record:Transition
+  try { record=JSON.parse(raw) as Transition } catch { return }
+  if(!record || !readCampaign(JSON.stringify(record.campaign)) || typeof record.source!=='string' || typeof record.balance!=='string') return
+  const to=record.campaign.current
+  // Journals before the multi-venue format were always written from R01.
+  const from=record.from ?? 'R01'
+  if(!restaurantCatalog.some(venue=>venue.id===from) || from===to ||
+     !record.campaign.completed.some(result=>result?.restaurant===from)) return
   const current=readCampaign(storage.getItem(campaignKey(shiftKey)))
-  if(!current || current.current==='R01') storage.setItem(campaignKey(shiftKey),JSON.stringify(record.campaign))
-  const source=storage.getItem(shiftKey)
-  if(source===record.source) storage.setItem(shiftKey,record.balance)
+  if(current && current.current!==from && current.current!==to) return
+  if(!current || current.current===from) storage.setItem(campaignKey(shiftKey),JSON.stringify(record.campaign))
+  const origin=restaurantShiftKey(shiftKey,from)
+  if(storage.getItem(origin)===record.source) storage.setItem(origin,record.balance)
   storage.removeItem(key)
 }
 

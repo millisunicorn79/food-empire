@@ -8,7 +8,7 @@ export const worldTitles = [
 ] as const
 
 export type MapVenue = {
-  id:string; world:number; name:string; menu:string; service:string; nodes:number
+  id:string; world:number; name:string; menu:string; service:string; nodes:number; process?:string
 }
 export type VenueStatus = 'LOCKED'|'AVAILABLE'|'CURRENT'|'COMPLETED'
 
