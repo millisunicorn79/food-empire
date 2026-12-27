@@ -1,3 +1,4 @@
+import { recoverShift, shiftBackupKey, writeShift } from './shift-backup.ts'
 import { applyMarketBoosts, buyMarketOffer, copyMarketBoosts, freshMarket, spendableCrystals } from './market.ts'
 import { marketMarkup } from './market-panel.ts'
 import { rewardMarkup } from './reward-panel.ts'
@@ -47,10 +48,11 @@ const mintBay=campaign?.current==='R02'
 const SAVE_KEY=mintBay?bayShiftKey(sourceShiftKey):sourceShiftKey
 let transitioning=false
 let lastSaved=load(SAVE_KEY)
+const restoredShift=recoverShift(lastSaved,load(shiftBackupKey(SAVE_KEY)))
 let stale=false
 const previous=isolatedKitchen || mintBay?null:load(PREVIOUS_KEY)
 const legacy=isolatedKitchen || mintBay?null:load(LEGACY_KEY)
-const progress = readProgress(lastSaved,previous,legacy,true,mintBay?'R02':undefined)
+const progress = readProgress(restoredShift,previous,legacy,true,mintBay?'R02':undefined)
 const oldWardrobeKey=equipmentKey(sourceShiftKey)
 const wardrobeKey=inventoryKey(sourceShiftKey)
 let wardrobeRaw=load(wardrobeKey)
@@ -63,11 +65,11 @@ activateWardrobe()
 const venue=mintBay?restaurants.R02:restaurants.R01
 const menu=mintBay?bay.modules:stations
 const foodIcon=(id:Station)=>mintBay?bay.modules[id].icon:'/donut.svg'
-if(mintBay && !lastSaved) {
+if(mintBay && !restoredShift) {
   progress.sound=campaign.settings.sound
   progress.tutorialSkipped=true
 }
-const source=lastSaved ?? previous ?? legacy
+const source=restoredShift ?? previous ?? legacy
 if(!isolatedKitchen && !progress.production && source!==null && load('food-empire.spec8.backup')===null) {
   try { localStorage.setItem('food-empire.spec8.backup',source) } catch { /* Continue using the compatible slot. */ }
 }
@@ -90,7 +92,7 @@ function save(updateClock = true) {
   if(updateClock) checkpoint(progress,Date.now())
   try {
     const next=JSON.stringify(progress)
-    localStorage.setItem(SAVE_KEY,next)
+    writeShift(localStorage,SAVE_KEY,next,lastSaved)
     lastSaved=next
     return true
   } catch { return false }
